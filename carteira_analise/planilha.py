@@ -964,3 +964,22 @@ def construir_dashboard_por_ativo(
             linhas.append(linha)
 
     return linhas
+
+
+def problema_no_formato(conteudo: bytes, nome: str | None = "") -> str | None:
+    """None se o arquivo parece um Excel .xlsx; senão, uma mensagem curta do que
+    fazer. O campo de envio aceita qualquer arquivo porque, no celular, o filtro
+    por extensão bloqueia .xlsx vindos do Google Drive; a conferência é aqui."""
+    nome = (nome or "").lower()
+    if conteudo[:4] == b"PK\x03\x04":  # .xlsx é um zip
+        return None
+    if conteudo[:4] == b"\xd0\xcf\x11\xe0":
+        return ("Este é um Excel antigo (.xls). Abra no Excel ou nas Planilhas Google e salve como .xlsx "
+                "(Pasta de Trabalho do Excel).")
+    if nome.endswith(".gsheet") or b"docs.google.com" in conteudo[:2000]:
+        return ("Este é um atalho de uma Planilha Google, não o arquivo. No app Planilhas, use Compartilhar e "
+                "exportar → Salvar como Excel (.xlsx), ou no computador Arquivo → Fazer download → Microsoft Excel "
+                "(.xlsx), e envie o arquivo gerado.")
+    if nome.endswith((".csv", ".txt")):
+        return "Arquivo de texto (CSV). Abra no Excel ou nas Planilhas Google e salve como .xlsx."
+    return "O arquivo não é uma planilha Excel (.xlsx). Envie a planilha no formato .xlsx."
