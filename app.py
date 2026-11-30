@@ -63,6 +63,7 @@ from carteira_analise.visao_geral import (cdi_acumulado, indice_acumulado, indic
                                           tir_anual)
 from carteira_analise.regra_posicao import formatar_valor
 from carteira_analise.planilha import (
+    problema_no_formato,
     NOMES_ABA_OPERACOES,
     NOMES_ABA_RESUMO,
     achar_aba,
@@ -681,7 +682,8 @@ with tab_carteira:
     # compartilhado por todos os acessos ao painel: um segundo usuário veria a
     # carteira do primeiro. Custo da correção: ao recarregar a página (F5), é
     # preciso enviar a planilha de novo.
-    arquivo = st.file_uploader("Escolha o arquivo Excel (.xlsx) da sua carteira", type=["xlsx"])
+    # sem filtro de extensão: no celular, o filtro bloqueia .xlsx vindos do Google Drive; o formato é conferido abaixo
+    arquivo = st.file_uploader("Escolha o arquivo Excel (.xlsx) da sua carteira")
 
     df_resumo = None
     df_operacoes = None
@@ -692,6 +694,10 @@ with tab_carteira:
 
     if arquivo is not None:
         bytes_planilha = arquivo.getvalue()
+        problema = problema_no_formato(bytes_planilha, arquivo.name)
+        if problema:
+            st.error(problema)
+            st.stop()
         if st.session_state.get("planilha_bytes") not in (None, bytes_planilha):
             # planilha nova: cards e extrato calculados com a anterior deixam de valer
             for chave in ("carteira_cenarios", "carteira_linhas_ganho", "carteira_linhas_analise"):
@@ -2216,7 +2222,9 @@ def _tabela_html(cabecalho: list[str], linhas_tab: list[list[str]]) -> str:
     cab = "".join(f"<th style='{th}{';text-align:left' if i == 0 else ''}'>{c}</th>" for i, c in enumerate(cabecalho))
     corpo = "".join("<tr>" + "".join(f"<td style='{td}{';text-align:left' if i == 0 else ''}'>{c}</td>"
                                      for i, c in enumerate(l)) + "</tr>" for l in linhas_tab)
-    return f"<table style='width:100%;border-collapse:collapse'><tr>{cab}</tr>{corpo}</table>"
+    # no celular, a tabela larga rola de lado em vez de ser cortada
+    return (f"<div style='overflow-x:auto;-webkit-overflow-scrolling:touch'>"
+            f"<table style='width:100%;border-collapse:collapse'><tr>{cab}</tr>{corpo}</table></div>")
 
 
 _COR_SINAL = {"bom": "#1d4ed8", "ruim": "#b91c1c"}
@@ -2500,29 +2508,30 @@ def _renderizar_visao_geral() -> None:
     anos = anos[anos["ano"] >= ano_atual - 5].reset_index(drop=True)
     ibov_ano = (indice_por_ano(serie_ibov, [int(a) for a in anos["ano"]], historico.index[-1])
                 if serie_ibov is not None and len(anos) else {})
-    if len(anos):
-        linhas_tab = []
-        for _, a in anos.iterrows():
-            rotulo = f"{int(a['ano'])}" + (f" ({int(a['meses'])} {'mês' if a['meses'] == 1 else 'meses'})" if a["meses"] < 12 else "")
-            if a["cdi"] is None or pd.isna(a["cdi"]):
-                cdi_txt = dif_txt = "—"
-            else:
-                d = a["rentabilidade"] - a["cdi"]
-                cdi_txt = _pct_vg(a["cdi"])
-                dif_txt = (f"<b style='color:{'#15803d' if d >= 0 else '#b91c1c'}'>"
-                           f"{'+' if d >= 0 else '−'}{_pp(d)}</b>")
-            linha_ano = [rotulo, _pct_vg(a["rentabilidade"]), cdi_txt, dif_txt]
-            if ibov_ano:
-                ib = ibov_ano.get(int(a["ano"]))
-                linha_ano.append(_pct_vg(ib) if ib is not None else "—")
-            linhas_tab.append(linha_ano + [fs(a["resultado"])])
-        st.html(_caixa_branca("Rentabilidade por ano <span style='font-weight:400;font-size:.8em;color:#6b7280'>"
-                              "(últimos 5 anos e o atual; não depende do período escolhido)</span>",
-                              _tabela_html(["Ano", "Carteira", "CDI", "Diferença"] + (["Ibovespa"] if ibov_ano else [])
-                                           + ["Resultado"], linhas_tab[::-1])))
-    st.caption("Rentabilidade pelo método das cotas: preço + proventos, sem contar aportes e vendas como ganho "
-               "(mede o desempenho dos ativos). TIR: pondera pelo dinheiro investido em cada mês (mede o seu "
-               "resultado). Ativos vendidos contam enquanto estavam na carteira; a venda sai como resgate.")
+    with st.expander("📅 Rentabilidade por ano (últimos 5 anos e o atual)"):
+        if len(anos):
+            linhas_tab = []
+            for _, a in anos.iterrows():
+                rotulo = f"{int(a['ano'])}" + (f" ({int(a['meses'])} {'mês' if a['meses'] == 1 else 'meses'})" if a["meses"] < 12 else "")
+                if a["cdi"] is None or pd.isna(a["cdi"]):
+                    cdi_txt = dif_txt = "—"
+                else:
+                    d = a["rentabilidade"] - a["cdi"]
+                    cdi_txt = _pct_vg(a["cdi"])
+                    dif_txt = (f"<b style='color:{'#15803d' if d >= 0 else '#b91c1c'}'>"
+                               f"{'+' if d >= 0 else '−'}{_pp(d)}</b>")
+                linha_ano = [rotulo, _pct_vg(a["rentabilidade"]), cdi_txt, dif_txt]
+                if ibov_ano:
+                    ib = ibov_ano.get(int(a["ano"]))
+                    linha_ano.append(_pct_vg(ib) if ib is not None else "—")
+                linhas_tab.append(linha_ano + [fs(a["resultado"])])
+            st.html(_caixa_branca("Rentabilidade por ano <span style='font-weight:400;font-size:.8em;color:#6b7280'>"
+                                  "(últimos 5 anos e o atual; não depende do período escolhido)</span>",
+                                  _tabela_html(["Ano", "Carteira", "CDI", "Diferença"] + (["Ibovespa"] if ibov_ano else [])
+                                               + ["Resultado"], linhas_tab[::-1])))
+        st.caption("Rentabilidade pelo método das cotas: preço + proventos, sem contar aportes e vendas como ganho "
+                   "(mede o desempenho dos ativos). TIR: pondera pelo dinheiro investido em cada mês (mede o seu "
+                   "resultado). Ativos vendidos contam enquanto estavam na carteira; a venda sai como resgate.")
 
     # proventos: barras por classe, anel por classe e tabela por ano
     rot3, eixo3 = _eixo_meses(idx)
@@ -2544,34 +2553,35 @@ def _renderizar_visao_geral() -> None:
          ).properties(height=240)), width="stretch")
     st.caption("Proventos recebidos no mês (dividendos e JCP brutos, rendimentos), pela quantidade na data-ex. "
                "Linha laranja: média dos últimos 12 meses.")
-    p1, p2 = st.columns(2)
-    soma_tipo = {k: float(v["proventos"].sum()) for k, v in por_tipo_df.items() if float(v["proventos"].sum()) > 0}
-    with p1:
-        if soma_tipo:
-            dfp = pd.DataFrame({"Tipo": list(soma_tipo), "valor": list(soma_tipo.values())})
-            tot_p = sum(soma_tipo.values())
-            with st.container(key="vgc_prov_tipo"):
-                _titulo_cartao("Proventos por tipo de ativo")
-                st.altair_chart(_claro(alt.Chart(dfp).mark_arc(innerRadius=55).encode(
-                theta="valor:Q",
-                color=alt.Color("Tipo:N", scale=alt.Scale(domain=list(_CORES_TIPO), range=list(_CORES_TIPO.values())),
-                                legend=alt.Legend(orient="right", title=None)),
-                tooltip=["Tipo:N", alt.Tooltip("valor:Q", format=",.2f")]).properties(height=200)), width="stretch")
-                st.html("<div style='font-size:.84em;color:#374151'>" + " · ".join(
-                    f"<b>{k}</b> {fv(v)} ({v / tot_p * 100:.0f}%)" for k, v in soma_tipo.items()) + "</div>")
-    with p2:
-        if len(anos):
-            linhas_p, anterior = [], None
-            for _, a in anos.iterrows():
-                var = "—"
-                if anterior is not None and a["meses"] == 12 and anterior["meses"] == 12 and anterior["proventos"] > 0:
-                    var = _pct_vg(a["proventos"] / anterior["proventos"] - 1)
-                rotulo = f"{int(a['ano'])}" + (f" ({int(a['meses'])} {'mês' if a['meses'] == 1 else 'meses'})" if a["meses"] < 12 else "")
-                linhas_p.append([rotulo, fv(a["proventos"]), fv(a["proventos_mes"]), var])
-                anterior = a
-            st.html(_caixa_branca("Proventos por ano <span style='font-weight:400;font-size:.8em;color:#6b7280'>"
-                                  "(últimos 5 anos e o atual)</span>",
-                                  _tabela_html(["Ano", "Total", "Média por mês", "Variação"], linhas_p[::-1])))
+    with st.expander("💰 Proventos por tipo de ativo e por ano"):
+        p1, p2 = st.columns(2)
+        soma_tipo = {k: float(v["proventos"].sum()) for k, v in por_tipo_df.items() if float(v["proventos"].sum()) > 0}
+        with p1:
+            if soma_tipo:
+                dfp = pd.DataFrame({"Tipo": list(soma_tipo), "valor": list(soma_tipo.values())})
+                tot_p = sum(soma_tipo.values())
+                with st.container(key="vgc_prov_tipo"):
+                    _titulo_cartao("Proventos por tipo de ativo")
+                    st.altair_chart(_claro(alt.Chart(dfp).mark_arc(innerRadius=55).encode(
+                    theta="valor:Q",
+                    color=alt.Color("Tipo:N", scale=alt.Scale(domain=list(_CORES_TIPO), range=list(_CORES_TIPO.values())),
+                                    legend=alt.Legend(orient="right", title=None)),
+                    tooltip=["Tipo:N", alt.Tooltip("valor:Q", format=",.2f")]).properties(height=200)), width="stretch")
+                    st.html("<div style='font-size:.84em;color:#374151'>" + " · ".join(
+                        f"<b>{k}</b> {fv(v)} ({v / tot_p * 100:.0f}%)" for k, v in soma_tipo.items()) + "</div>")
+        with p2:
+            if len(anos):
+                linhas_p, anterior = [], None
+                for _, a in anos.iterrows():
+                    var = "—"
+                    if anterior is not None and a["meses"] == 12 and anterior["meses"] == 12 and anterior["proventos"] > 0:
+                        var = _pct_vg(a["proventos"] / anterior["proventos"] - 1)
+                    rotulo = f"{int(a['ano'])}" + (f" ({int(a['meses'])} {'mês' if a['meses'] == 1 else 'meses'})" if a["meses"] < 12 else "")
+                    linhas_p.append([rotulo, fv(a["proventos"]), fv(a["proventos_mes"]), var])
+                    anterior = a
+                st.html(_caixa_branca("Proventos por ano <span style='font-weight:400;font-size:.8em;color:#6b7280'>"
+                                      "(últimos 5 anos e o atual)</span>",
+                                      _tabela_html(["Ano", "Total", "Média por mês", "Variação"], linhas_p[::-1])))
 
     if dados.get("sem_preco"):
         st.caption("Sem cotação, fora da conta: " + ", ".join(t.replace(".SA", "") for t in dados["sem_preco"]) + ".")
@@ -2716,8 +2726,12 @@ def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilh
     st.caption("Baixe na Área do Investidor da B3 (Relatórios → Consolidado → Anual, em Excel) e envie aqui. O "
                "painel compara ativo por ativo e aponta onde está cada diferença. O arquivo fica só nesta sessão do "
                "navegador; nada é gravado no servidor.")
-    arquivo = st.file_uploader("Relatório consolidado anual da B3 (.xlsx)", type=["xlsx"], key="ir_informe")
+    arquivo = st.file_uploader("Relatório consolidado anual da B3 (.xlsx)", key="ir_informe")
     if arquivo is None:
+        return
+    problema = problema_no_formato(arquivo.getvalue(), arquivo.name)
+    if problema:
+        st.error(problema)
         return
     try:
         informe = ler_proventos_informe(pd.read_excel(arquivo, sheet_name=None))
@@ -3081,7 +3095,7 @@ def _grupos_setoriais_em_cache(ticker: str) -> list[dict]:
 
 
 def _kv(rotulo: str, valor: str, sub: str = "", cor: str = "#111827") -> str:
-    return (f"<div style='flex:1;min-width:0;background:#f8fafc;border:1px solid #eef2f7;border-radius:10px;"
+    return (f"<div style='flex:1;min-width:105px;background:#f8fafc;border:1px solid #eef2f7;border-radius:10px;"
             f"padding:6px 9px'><div style='font-size:.72em;color:#4b5563'>{rotulo}</div>"
             f"<div style='font-weight:700;font-size:.98em;color:{cor}'>{valor}</div>"
             + (f"<div style='font-size:.7em;color:#6b7280'>{sub}</div>" if sub else "") + "</div>")
@@ -3458,7 +3472,6 @@ def _renderizar_raio_x(ticker: str, tipo: str, resultado, ctx: dict | None, divi
         cab = ["Ano", "DY", "Dividendos por ação", "JCP por ação"]
         linhas_t = [[str(a), _pct_txt(dy_ano.get(a)), _cel(a, "dividendos"),
                      "—" if not por[a]["jcp"] else fv(por[a]["jcp"])] for a in sorted(anos, reverse=True)]
-    corpo += "<div style='margin-top:8px'>" + _tabela_html(cab, linhas_t) + "</div>"
     prox = proximo_provento(detalhe, hoje)
     if prox:
         tipo_txt = {"jcp": "JCP", "dividendo": "Dividendo", "rendimento": "Rendimento",
@@ -3466,6 +3479,10 @@ def _renderizar_raio_x(ticker: str, tipo: str, resultado, ctx: dict | None, divi
         corpo += _linha_kv(_kv("Próximo provento", f"{tipo_txt} {fv(prox['valor'])} por {'cota' if eh_fii else 'ação'}",
                                f"data-com {prox['data_com']:%d/%m/%Y} · pagamento "
                                + (f"{prox['pagamento']:%d/%m/%Y}" if prox["pagamento"] else "ainda sem data")))
+    # tabela por ano recolhida (página mais curta, sobretudo no celular)
+    corpo += ("<details style='margin-top:8px'><summary style='cursor:pointer;font-size:.84em;font-weight:600;"
+              "color:#1e3a8a'>Proventos por ano</summary><div style='margin-top:6px'>"
+              + _tabela_html(cab, linhas_t) + "</div></details>")
     corpo += ("<div style='font-size:.7em;color:#6b7280;margin-top:6px'>Valores por " + ("cota" if eh_fii else "ação")
               + " na data-com, da época (Fundamentus); DY pelo preço médio de cada ano.</div>")
     st.html(_caixa_branca("Proventos", corpo))
