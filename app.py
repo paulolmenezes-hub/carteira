@@ -1826,18 +1826,30 @@ with tab_carteira:
             st.caption(f"⚠️ {aviso}")
 
         tipos_confirmados: dict[str, str] = {}
-        colunas = st.columns(3)
-        for i, ticker in enumerate(tickers_encontrados):
-            chute = tipos_planilha.get(ticker) or _heuristica_tipo(ticker)
-            # a chave muda com o tipo da planilha: planilha corrigida não fica presa à escolha anterior
-            chave = f"tipo_{ticker}_{tipos_planilha.get(ticker, 'auto')}"
-            with colunas[i % 3]:
-                escolha = st.selectbox(
-                    ticker if ticker in tipos_planilha or not tipos_planilha else f"{ticker} ⚠️",
-                    options=OPCOES_TIPO, index=OPCOES_TIPO.index(chute),
-                    format_func=lambda t: NOMES_TIPO[t], key=chave,
-                )
-                tipos_confirmados[ticker] = escolha
+        # resumo por tipo + caixas compactas (6 por linha) num bloco recolhido quando a planilha já traz os tipos
+        plural = {"acao": "ações B3", "fii": "FIIs", "etf_br": "ETFs B3", "acao_us": "ações EUA", "etf_us": "ETFs EUA"}
+        singular = {"acao": "ação B3", "fii": "FII", "etf_br": "ETF B3", "acao_us": "ação EUA", "etf_us": "ETF EUA"}
+        contagem: dict[str, int] = {}
+        for ticker in tickers_encontrados:
+            t_ = tipos_planilha.get(ticker) or _heuristica_tipo(ticker)
+            contagem[t_] = contagem.get(t_, 0) + 1
+        st.markdown(f"**{len(tickers_encontrados)} ativos:** "
+                    + " · ".join(f"{n} {plural[t_] if n != 1 else singular[t_]}"
+                                 for t_, n in sorted(contagem.items(), key=lambda x: -x[1])))
+        conferir = bool(sem_tipo) or not tipos_planilha
+        with st.expander("Conferir ou corrigir o tipo de cada ativo", expanded=conferir):
+            colunas = st.columns(6)
+            for i, ticker in enumerate(tickers_encontrados):
+                chute = tipos_planilha.get(ticker) or _heuristica_tipo(ticker)
+                # a chave muda com o tipo da planilha: planilha corrigida não fica presa à escolha anterior
+                chave = f"tipo_{ticker}_{tipos_planilha.get(ticker, 'auto')}"
+                with colunas[i % 6]:
+                    escolha = st.selectbox(
+                        ticker if ticker in tipos_planilha or not tipos_planilha else f"{ticker} ⚠️",
+                        options=OPCOES_TIPO, index=OPCOES_TIPO.index(chute),
+                        format_func=lambda t: NOMES_TIPO[t], key=chave,
+                    )
+                    tipos_confirmados[ticker] = escolha
 
         periodo_carteira = st.selectbox(
             "Histórico para análise técnica", options=list(OPCOES_PERIODO.keys()),
