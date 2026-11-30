@@ -4,3 +4,8 @@
 # tabela do Dashboard ficam com borda escura (no tema escuro elas quase somem).
 base = "light"
 backgroundColor = "#eef1f5"
+# contraste: campos brancos com borda visível e texto quase preto
+secondaryBackgroundColor = "#ffffff"
+textColor = "#111827"
+borderColor = "#b8c1cc"
+showWidgetBorder = true
