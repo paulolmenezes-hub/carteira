@@ -3835,8 +3835,14 @@ with tab_ativo:
 
     if st.button("🔍 Ver o raio-X", type="secondary"):
         ticker_limpo = ticker_normalizado
+        lista_comparar = [normalizar_ticker(x)[0] for x in comparar_txt.replace(";", ",").split(",") if x.strip()]
+        lista_comparar = [t_ for t_ in lista_comparar if t_]
+        if not ticker_limpo and lista_comparar:
+            # só preencheu o "Comparar com": o primeiro vira o ativo principal
+            ticker_limpo = lista_comparar[0]
+            tipo_individual = _tipo_provavel(ticker_limpo, tipos_planilha)
         if not ticker_limpo:
-            st.warning("Escolha um ativo da lista ou digite um ticker.")
+            st.warning("Escolha um ativo da lista, digite um ticker ou preencha o campo Comparar com.")
         else:
             texto_horario, _ = _info_horario_analise()
             with st.spinner(f"Buscando dados de {ticker_limpo}..."):
@@ -3844,9 +3850,8 @@ with tab_ativo:
                     ticker_limpo, tipo_individual, periodo_individual)
             # ativos da comparação: mesmo caminho, tipo pela planilha ou pelo formato do código
             outros = []
-            for bruto in [x for x in comparar_txt.replace(";", ",").split(",") if x.strip()]:
-                t_ = normalizar_ticker(bruto)[0]
-                if t_ and t_ != ticker_limpo and t_ not in outros:
+            for t_ in lista_comparar:
+                if t_ != ticker_limpo and t_ not in outros:
                     outros.append(t_)
             comparados, falhas = [], []
             for t_ in outros[:MAX_COMPARADOS]:
