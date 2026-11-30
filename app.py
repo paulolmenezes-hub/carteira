@@ -2109,7 +2109,7 @@ def _dados_visao_geral(df_resumo, df_operacoes, tipos: dict) -> dict:
 
 
 def _kpi_vg(rotulo, valor, sub, cor="#111827"):
-    return (f"<div style='flex:1;min-width:170px;background:#fff;border-radius:12px;padding:10px 12px'>"
+    return (f"<div style='flex:1;min-width:170px;background:#f4f6f9;border:1px solid #e3e7ed;border-radius:12px;padding:10px 12px'>"
             f"<div style='font-size:.75em;color:#4b5563'>{rotulo}</div>"
             f"<div style='font-size:1.25em;font-weight:700;color:{cor}'>{valor}</div>"
             f"<div style='font-size:.74em;color:#4b5563'>{sub}</div></div>")
@@ -2196,7 +2196,7 @@ def _destaques(escolhidos, linhas, i0, i1) -> None:
             rent_ativo.append((t.replace(".SA", ""), float(rentabilidade_cotas(p, v0).iloc[-1])))
         rent_ativo.sort(key=lambda x: -x[1])
         fmt = lambda lst: " · ".join(f"{t} {_pct_vg(v)}" for t, v in lst)
-        st.html("<div style='background:#fff;color:#111827;border-radius:10px;padding:8px 12px;font-size:.88em;"
+        st.html("<div style='background:#f4f6f9;border:1px solid #e3e7ed;color:#111827;border-radius:10px;padding:8px 12px;font-size:.88em;"
                 "margin:4px 0 8px'>"
                 f"<b style='color:#2f45e0'>Maiores altas no período:</b> {fmt(rent_ativo[:3])}<br>"
                 f"<b style='color:#d9831c'>Maiores quedas no período:</b> {fmt(rent_ativo[::-1][:3])}</div>")
@@ -2221,7 +2221,7 @@ def _concentracao_html(escolhidos, linhas, cambio, i1) -> str:
     valores.sort(key=lambda x: -x[1])
     maior, top5 = valores[0], valores[:5]
     pct = lambda v: f"{v / total * 100:.1f}%".replace(".", ",")
-    return (f"<div style='background:#fff;border-radius:12px;padding:10px 12px;color:#111827'>"
+    return (f"<div style='background:#f4f6f9;border:1px solid #e3e7ed;border-radius:12px;padding:10px 12px;color:#111827'>"
             f"<div style='font-size:.75em;color:#4b5563'>Concentração</div>"
             f"<div style='font-size:1.02em;font-weight:700'>{maior[0]} {pct(maior[1])} · "
             f"{len(top5)} maiores {pct(sum(v for _, v in top5))}</div>"
@@ -2257,7 +2257,7 @@ def _grupos_html(grupos: list[tuple[str, list[tuple]]], legenda: bool = False) -
                        f"<span style='color:#4b5563;font-size:.84em'>{r}</span>"
                        f"<span style='text-align:right'><b style='font-size:.92em;color:{cor}'>{v}</b>"
                        + (f"<div style='font-size:.72em;color:#6b7280'>{n}</div>" if n else "") + "</span></div>")
-        blocos.append("<div style='background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:8px 12px'>"
+        blocos.append("<div style='background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;padding:8px 12px'>"
                       f"<div style='font-size:.78em;font-weight:700;color:#1e3a8a;text-transform:uppercase;"
                       f"letter-spacing:.04em;margin-bottom:2px'>{titulo}</div>{linhas}</div>")
     saida = ("<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px'>"
@@ -2271,7 +2271,7 @@ def _grupos_html(grupos: list[tuple[str, list[tuple]]], legenda: bool = False) -
 
 
 def _caixa_branca(titulo: str, corpo: str) -> str:
-    return (f"<div style='background:#fff;border-radius:12px;padding:10px 12px;color:#111827'>"
+    return (f"<div style='background:#f4f6f9;border:1px solid #e3e7ed;border-radius:12px;padding:10px 12px;color:#111827'>"
             f"<div style='font-size:.9em;font-weight:700;color:#1e3a8a;margin-bottom:4px'>{titulo}</div>{corpo}</div>")
 
 
@@ -2279,10 +2279,13 @@ def _pp(v: float) -> str:
     return f"{abs(v) * 100:.1f} p.p.".replace(".", ",", 1)
 
 
+_FUNDO_CAIXA = "#f4f6f9"
+
+
 def _claro(grafico):
-    """Gráfico em fundo branco (dentro dos cartões da Visão geral)."""
-    return (grafico.configure(background="#ffffff")
-            .configure_axis(labelColor="#374151", titleColor="#4b5563", gridColor="#eef2f7", domainColor="#d1d5db",
+    """Gráfico com o fundo das caixas (cinza bem claro), para não destoar dentro delas."""
+    return (grafico.configure(background=_FUNDO_CAIXA)
+            .configure_axis(labelColor="#374151", titleColor="#4b5563", gridColor="#e1e5eb", domainColor="#c7ced8",
                             tickColor="#d1d5db")
             .configure_legend(labelColor="#111827", titleColor="#111827")
             .configure_view(strokeWidth=0))
@@ -2292,7 +2295,7 @@ def _titulo_cartao(texto: str) -> None:
     st.html(f"<div style='font-size:.95em;font-weight:700;color:#1e3a8a'>{texto}</div>")
 
 
-_CSS_CARTOES = ("<style>div[class*='st-key-vgc_']{background:#ffffff;border-radius:12px;padding:10px 12px 4px;"
+_CSS_CARTOES = ("<style>div[class*='st-key-vgc_']{background:#f4f6f9;border:1px solid #e3e7ed;border-radius:12px;padding:10px 12px 4px;"
                 "color:#111827}</style>")
 
 
@@ -3107,7 +3110,7 @@ def _grupos_setoriais_em_cache(ticker: str) -> list[dict]:
 
 
 def _kv(rotulo: str, valor: str, sub: str = "", cor: str = "#111827") -> str:
-    return (f"<div style='flex:1;min-width:105px;background:#f8fafc;border:1px solid #eef2f7;border-radius:10px;"
+    return (f"<div style='flex:1;min-width:105px;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;"
             f"padding:6px 9px'><div style='font-size:.72em;color:#4b5563'>{rotulo}</div>"
             f"<div style='font-weight:700;font-size:.98em;color:{cor}'>{valor}</div>"
             + (f"<div style='font-size:.7em;color:#6b7280'>{sub}</div>" if sub else "") + "</div>")
@@ -3403,7 +3406,7 @@ def _renderizar_raio_x(ticker: str, tipo: str, resultado, ctx: dict | None, divi
                      + (f" · acima do seu limite de {lim['maximo']:g}%" if acima else
                         f" · abaixo do seu mínimo de {_num_txt(lim['minimo'], 1)}%" if peso["situacao"] == "abaixo" else
                         f" · limite {lim['maximo']:g}%") + "</span></div>")
-    st.html(f"<div style='background:#fff;color:#111827;border-radius:12px;padding:12px 14px'>"
+    st.html(f"<div style='background:#f4f6f9;border:1px solid #e3e7ed;color:#111827;border-radius:12px;padding:12px 14px'>"
             f"<div style='display:flex;justify-content:space-between;align-items:center;gap:10px'>"
             f"<div><span style='font-size:1.45em;font-weight:800'>{html.escape(papel)}</span> "
             f"<span style='color:#4b5563'>{html.escape(nome)}</span>"
