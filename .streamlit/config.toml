@@ -1,1 +1,6 @@
-
+[theme]
+# Painel sempre no tema claro, com o fundo da página em cinza bem claro: as
+# caixas, tabelas e gráficos brancos se destacam, e as caixas de seleção da
+# tabela do Dashboard ficam com borda escura (no tema escuro elas quase somem).
+base = "light"
+backgroundColor = "#eef1f5"
