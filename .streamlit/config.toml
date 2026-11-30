@@ -1,9 +1,9 @@
 [theme]
-# Painel sempre no tema claro, com o fundo da página em cinza bem claro: as
-# caixas, tabelas e gráficos brancos se destacam, e as caixas de seleção da
+# Painel sempre no tema claro, com fundo branco; as caixas e os gráficos ficam
+# em cinza bem claro com borda fina (no app.py). As caixas de seleção da
 # tabela do Dashboard ficam com borda escura (no tema escuro elas quase somem).
 base = "light"
-backgroundColor = "#eef1f5"
+backgroundColor = "#ffffff"
 # contraste: campos brancos com borda visível e texto quase preto
 secondaryBackgroundColor = "#ffffff"
 textColor = "#111827"
