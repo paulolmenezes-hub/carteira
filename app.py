@@ -3079,6 +3079,31 @@ def _todos_fiis_em_cache():
     return buscar_todos_fiis_fundamentus()
 
 
+_ETFS_B3_CONHECIDOS = {"BOVA11", "BOVV11", "IVVB11", "SMAL11", "SPXI11", "HASH11", "XINA11", "NASD11",
+                       "DIVO11", "PIBB11", "BRAX11", "ECOO11", "GOLD11", "FIND11", "MATB11", "BBSD11",
+                       "XFIX11", "IMAB11", "B5P211", "IRFM11", "FIXA11", "WRLD11", "ACWI11", "EURP11",
+                       "QBTC11", "BITH11", "ETHE11", "DEFI11", "TECK11", "GOVE11", "SMAC11", "BOVB11"}
+
+
+def _tipo_provavel(ticker: str, tipos_planilha: dict) -> str:
+    """Tipo de um ativo: o da planilha; fora dela, código B3 terminado em 11
+    é conferido na lista de FIIs do Fundamentus (units como TAEE11 e KLBN11
+    são ações, não FIIs) e numa lista de ETFs conhecidos."""
+    if ticker in tipos_planilha:
+        return tipos_planilha[ticker]
+    chute = _heuristica_tipo(ticker)
+    base = ticker.replace(".SA", "")
+    if chute != "fii":
+        return chute
+    if base in _ETFS_B3_CONHECIDOS:
+        return "etf_br"
+    try:
+        fiis = _todos_fiis_em_cache()
+    except Exception:
+        return chute
+    return "fii" if not fiis or base in fiis else "acao"
+
+
 @st.cache_data(ttl=12 * 3600, show_spinner=False)
 def _pares_acao_cache(tipo: str, ident: str):
     t = buscar_tabela_pares(tipo, ident)
@@ -3792,7 +3817,7 @@ with tab_ativo:
     ticker_normalizado = (normalizar_ticker(ticker_individual)[0] if ticker_individual.strip()
                           else (escolha_lista if escolha_lista != "—" else ""))
     with col_tipo:
-        chute_individual = (tipos_planilha.get(ticker_normalizado) or _heuristica_tipo(ticker_normalizado)
+        chute_individual = (_tipo_provavel(ticker_normalizado, tipos_planilha)
                             if ticker_normalizado else "acao")
         tipo_individual = st.selectbox(
             "Tipo", options=OPCOES_TIPO, index=OPCOES_TIPO.index(chute_individual),
@@ -3803,7 +3828,8 @@ with tab_ativo:
             index=list(OPCOES_PERIODO.keys()).index("2y"), key="periodo_individual")
 
     comparar_txt = st.text_input(
-        f"Comparar com (opcional, até {MAX_COMPARADOS} ativos separados por vírgula)", key="rx_comparar",
+        f"Comparar com (opcional, até {MAX_COMPARADOS} ativos, da carteira ou não, separados por vírgula)",
+        key="rx_comparar",
         placeholder="ex: CMIG4, EGIE3, TAEE11",
         on_change=lambda: st.session_state.pop("individual_comparados", None))
 
@@ -3824,7 +3850,7 @@ with tab_ativo:
                     outros.append(t_)
             comparados, falhas = [], []
             for t_ in outros[:MAX_COMPARADOS]:
-                tipo_ = tipos_planilha.get(t_) or _heuristica_tipo(t_)
+                tipo_ = _tipo_provavel(t_, tipos_planilha)
                 with st.spinner(f"Buscando dados de {t_} para a comparação..."):
                     try:
                         res_, div_, ctx_ = _analisar_para_raio_x(t_, tipo_, periodo_individual)
