@@ -3693,8 +3693,10 @@ def _linha_comparacao(ticker: str, tipo: str, resultado, ctx: dict | None, divid
 
 
 def _renderizar_comparacao(linhas: list[dict]) -> None:
-    """Seção "Comparação" do Raio-X: indicadores lado a lado, desempenho (início = 100) e DY por ano."""
-    st.markdown("#### ⚖️ Comparação")
+    """Comparação do Raio-X: todos os ativos lado a lado, sem ativo principal —
+    indicadores, desempenho (início = 100) e DY por ano."""
+    st.markdown("#### ⚖️ Comparação lado a lado")
+    st.caption("Para ver o Raio-X completo de um ativo, deixe o campo Comparar com vazio.")
     cor = {"bom": _COR_SINAL["bom"], "ruim": _COR_SINAL["ruim"]}
 
     def pinta(texto, s_):
@@ -3739,7 +3741,7 @@ def _renderizar_comparacao(linhas: list[dict]) -> None:
                                 if l["teto"] else "—" for l in linhas]),
         ("Liquidez diária", [_mi_txt(l["liquidez"], l["moeda"]) for l in linhas]),
     ]
-    cab = ["Indicador"] + [("▸ " if i == 0 else "") + html.escape(l["papel"]) for i, l in enumerate(linhas)]
+    cab = ["Indicador"] + [html.escape(l["papel"]) for l in linhas]
     aviso = ("" if so_acoes or so_fiis else
              "<div style='font-size:.76em;color:#92400e;margin-top:4px'>Tipos diferentes (ação, FII, ETF ou EUA): "
              "só as linhas em comum. Compare ativos do mesmo tipo para ver todos os indicadores.</div>")
@@ -3775,7 +3777,7 @@ def _renderizar_comparacao(linhas: list[dict]) -> None:
                 y=alt.Y("Início = 100:Q", scale=alt.Scale(zero=False)),
                 color=alt.Color("Ativo:N", scale=alt.Scale(domain=nomes, range=_CORES_COMPARACAO[:len(nomes)]),
                                 legend=alt.Legend(orient="top", title=None)),
-                strokeWidth=alt.condition(alt.datum.Ativo == nomes[0], alt.value(3.2), alt.value(1.5)),
+                strokeWidth=alt.value(2),
                 tooltip=["Ativo:N", alt.Tooltip("Data:T", format="%d/%m/%Y"),
                          alt.Tooltip("Início = 100:Q", format=".1f")]).properties(height=300)), width="stretch")
             st.html("<div style='font-size:.84em;color:#374151'>No período: " + " · ".join(
@@ -3838,7 +3840,7 @@ with tab_ativo:
         lista_comparar = [normalizar_ticker(x)[0] for x in comparar_txt.replace(";", ",").split(",") if x.strip()]
         lista_comparar = [t_ for t_ in lista_comparar if t_]
         if not ticker_limpo and lista_comparar:
-            # só preencheu o "Comparar com": o primeiro vira o ativo principal
+            # só preencheu o "Comparar com": todos entram na comparação lado a lado
             ticker_limpo = lista_comparar[0]
             tipo_individual = _tipo_provavel(ticker_limpo, tipos_planilha)
         if not ticker_limpo:
@@ -3887,15 +3889,16 @@ with tab_ativo:
         if resultado is None:
             st.error(f"Não foi possível obter dados suficientes para {ticker_limpo}. Confira o ticker e o tipo.")
         else:
-            try:
-                _renderizar_raio_x(ticker_limpo, st.session_state["individual_tipo"], resultado,
-                                   st.session_state.get("individual_contexto"),
-                                   st.session_state.get("individual_dividendos"),
-                                   st.session_state.get("individual_faixa_12m"))
-            except Exception as e:
-                st.error(f"Não foi possível montar o raio-X ({e}).")
             comp = st.session_state.get("individual_comparados") or {}
-            if comp.get("itens"):
+            if not comp.get("itens"):
+                try:
+                    _renderizar_raio_x(ticker_limpo, st.session_state["individual_tipo"], resultado,
+                                       st.session_state.get("individual_contexto"),
+                                       st.session_state.get("individual_dividendos"),
+                                       st.session_state.get("individual_faixa_12m"))
+                except Exception as e:
+                    st.error(f"Não foi possível montar o raio-X ({e}).")
+            else:
                 try:
                     linhas_c = [_linha_comparacao(ticker_limpo, st.session_state["individual_tipo"], resultado,
                                                   st.session_state.get("individual_contexto"),
@@ -3909,9 +3912,11 @@ with tab_ativo:
             if comp.get("ignorados"):
                 st.caption(f"Só os {MAX_COMPARADOS} primeiros entram na comparação; ficaram de fora: "
                            + ", ".join(comp["ignorados"]) + ".")
-            with st.expander("Gráfico técnico (MM50, MM200, RSI e dividendos)"):
-                st.altair_chart(_grafico_preco_completo(resultado.tec.historico,
-                                                        st.session_state["individual_dividendos"]), width='stretch')
+            if not comp.get("itens"):
+                with st.expander("Gráfico técnico (MM50, MM200, RSI e dividendos)"):
+                    st.altair_chart(_grafico_preco_completo(resultado.tec.historico,
+                                                            st.session_state["individual_dividendos"]),
+                                    width='stretch')
 
 # =============================================================================
 # ABA 4 — Dashboard da Carteira (extrato por ativo)
