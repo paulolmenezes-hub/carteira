@@ -3575,6 +3575,195 @@ def _renderizar_raio_x(ticker: str, tipo: str, resultado, ctx: dict | None, divi
     st.caption("Informação para investigar, não recomendação. A decisão é sempre sua.")
 
 
+MAX_COMPARADOS = 3
+_CORES_COMPARACAO = ["#1e3a8a", "#d9831c", "#0f7f73", "#7c3aed"]
+
+
+def _analisar_para_raio_x(ticker: str, tipo: str, periodo: str):
+    """Mesmo caminho do botão do Raio-X: (resultado, dividendos, contexto). Usado
+    também para os ativos da comparação."""
+    base_cvm_ind = _base_cvm_recente() if tipo == "fii" else None
+    fonte = FonteComRendimentosConferidos(
+        fonte_dados, {ticker: tipo},
+        lambda t: {"fundamentus": _proventos_fii_em_cache(t),
+                   "cvm": (serie_rendimentos(base_cvm_ind, t, "dy")
+                           if base_cvm_ind is not None and not base_cvm_ind.empty else None)},
+        proventos_da_acao=_proventos_acao_em_cache)
+    resultado = analisar_ativo(ticker, tipo, periodo, fonte, cdi_liquido_aa=_cdi_liquido_atual())
+    try:
+        dividendos = fonte.baixar_dividendos(ticker)
+    except Exception:
+        dividendos = pd.Series(dtype=float)
+    try:
+        ctx = _contexto_para(ticker, resultado, dividendos) if resultado is not None else None
+    except Exception:
+        ctx = None
+    return resultado, dividendos, ctx
+
+
+def _linha_comparacao(ticker: str, tipo: str, resultado, ctx: dict | None, dividendos) -> dict:
+    """Os números de um ativo para a comparação, pelas mesmas fontes do cabeçalho do Raio-X."""
+    hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    ctx = ctx or {}
+    b3 = ticker.endswith(".SA")
+    papel = ticker.replace(".SA", "")
+    preco = float(resultado.tec.preco_atual)
+    fund = fundamentos_de_resultado(resultado)
+    pseudo = {"ticker": ticker, "mercado": "B3" if b3 else "EUA",
+              "grupo": {"acao": "Ações", "fii": "FIIs"}.get(tipo, "ETF"), "situacao": None,
+              "preco_atual": preco, "variacao": None, "contexto": ctx}
+    tabelas = montar_tabelas([pseudo], {ticker: fund}, {ticker: dividendos}, hoje)
+    df_l = next(iter(tabelas.values())) if tabelas else None
+
+    def col(c):
+        if df_l is None or c not in df_l.columns:
+            return None
+        v = df_l.iloc[0][c]
+        return None if v is None or (isinstance(v, float) and pd.isna(v)) else v
+    linha = {"ticker": ticker, "papel": papel, "tipo": tipo, "moeda": "R$" if b3 else "US$", "preco": preco,
+             "historico": resultado.tec.historico, "pl": col("P/L"), "pl_ref": col("P/L × referência"),
+             "pvp": col("P/VP"), "dy": (col("DY 12m (%)") / 100) if col("DY 12m (%)") is not None else None,
+             "regularidade": col("Dividendos"), "teto": (ctx.get("preco_teto") or {}).get("teto"),
+             "dy_anos": {a["ano"]: a.get("dy") for a in (ctx.get("regularidade") or {}).get("anos") or []}}
+    if linha["dy"] is None and dividendos is not None and len(dividendos) and preco:
+        d12 = pd.Series(dividendos, dtype=float)
+        d12.index = pd.DatetimeIndex(d12.index).tz_localize(None) if pd.DatetimeIndex(d12.index).tz is not None else d12.index
+        soma = float(d12[d12.index > pd.Timestamp(hoje) - pd.Timedelta(days=365)].sum())
+        linha["dy"] = soma / preco if soma > 0 else None
+    if linha["pl"] is None:
+        linha["pl"] = fund.get("pl")
+    if linha["pvp"] is None:
+        linha["pvp"] = fund.get("pvp")
+    if b3 and tipo == "acao":
+        try:
+            fa = buscar_fundamentos_acao(ticker)
+        except Exception:
+            fa = None
+        if linha["pl"] is None:
+            linha["pl"] = getattr(fa, "pl", None)
+        if linha["pvp"] is None:
+            linha["pvp"] = getattr(fa, "pvp", None)
+        linha.update(roe=fund.get("roe"), roic=fund.get("roic") or getattr(fa, "roic", None) or None,
+                     margem_liquida=getattr(fa, "margem_liquida", None),
+                     divida_bruta_patrimonio=getattr(fa, "divida_bruta_patrimonio", None),
+                     liquidez_corrente=getattr(fa, "liquidez_corrente", None))
+    liquidez = None
+    if tipo == "fii":
+        try:
+            ff = (_todos_fiis_em_cache() or {}).get(papel)
+        except Exception:
+            ff = None
+        liquidez = getattr(ff, "liquidez", None)
+        linha.update(vacancia=getattr(ff, "vacancia_media", None), cap_rate=getattr(ff, "cap_rate", None),
+                     tipo_fundo=("Tijolo" if ff and (ff.qtd_imoveis or 0) > 0 else "Papel") if ff else None)
+    if liquidez is None:
+        try:
+            info = fonte_dados.baixar_info(ticker) or {}
+            vol = info.get("averageDailyVolume3Month") or info.get("averageVolume")
+            liquidez = float(vol) * preco if vol else None
+        except Exception:
+            liquidez = None
+    linha["liquidez"] = liquidez
+    return linha
+
+
+def _renderizar_comparacao(linhas: list[dict]) -> None:
+    """Seção "Comparação" do Raio-X: indicadores lado a lado, desempenho (início = 100) e DY por ano."""
+    st.markdown("#### ⚖️ Comparação")
+    cor = {"bom": _COR_SINAL["bom"], "ruim": _COR_SINAL["ruim"]}
+
+    def pinta(texto, s_):
+        return f"<b style='color:{cor[s_]}'>{texto}</b>" if s_ in cor else texto
+
+    def nota(t):
+        return f"<div style='font-size:.72em;color:#6b7280'>{t}</div>" if t else ""
+    tipos = {l["tipo"] for l in linhas}
+    so_acoes = tipos == {"acao"} and all(l["ticker"].endswith(".SA") for l in linhas)
+    so_fiis = tipos == {"fii"}
+    fv = lambda l, v: formatar_valor(v, l["moeda"]) if v is not None and not pd.isna(v) else "—"
+    linhas_tab = [("Preço", [fv(l, l["preco"]) for l in linhas])]
+    if so_acoes:
+        linhas_tab += [
+            ("P/L", [pinta(_num_txt(l["pl"]), sinal_pl(l["pl"], l["pl_ref"])) + nota(l["pl_ref"]) for l in linhas]),
+            ("P/VP", [pinta(_num_txt(l["pvp"], 2), sinal("pvp", l["pvp"])) for l in linhas]),
+            ("ROE", [pinta(_pct_txt(l.get("roe")), sinal("roe", l.get("roe"))) for l in linhas]),
+            ("ROIC", [pinta(_pct_txt(l.get("roic")), sinal("roic", l.get("roic"))) for l in linhas]),
+            ("Margem líquida", [pinta(_pct_txt(l.get("margem_liquida")), sinal("margem_liquida", l.get("margem_liquida")))
+                                for l in linhas]),
+            ("Dívida bruta / patrimônio", [pinta(_num_txt(l.get("divida_bruta_patrimonio"), 2),
+                                                 sinal("divida_bruta_patrimonio", l.get("divida_bruta_patrimonio")))
+                                           for l in linhas]),
+            ("Liquidez corrente", [pinta(_num_txt(l.get("liquidez_corrente"), 2),
+                                         sinal("liquidez_corrente", l.get("liquidez_corrente"))) for l in linhas]),
+        ]
+    elif so_fiis:
+        linhas_tab += [
+            ("Tipo", [l.get("tipo_fundo") or "—" for l in linhas]),
+            ("P/VP", [pinta(_num_txt(l["pvp"], 2), sinal("pvp", l["pvp"], LIMIARES_FII)) for l in linhas]),
+            ("Vacância média", [pinta(_pct_txt(l.get("vacancia")), sinal("vacancia_media", l.get("vacancia"), LIMIARES_FII))
+                                for l in linhas]),
+            ("Cap rate", [_pct_txt(l.get("cap_rate")) for l in linhas]),
+        ]
+    linhas_tab += [
+        ("DY 12 meses", [_pct_txt(l["dy"]) for l in linhas]),
+        ("Regularidade", [pinta(l["regularidade"], {"Regular": "bom", "Irregular": "ruim"}.get(str(l["regularidade"])))
+                          if l["regularidade"] else "—" for l in linhas]),
+        ("Preço-teto (Bazin)", [pinta(fv(l, l["teto"]), "bom" if l["preco"] <= l["teto"] else "ruim")
+                                + nota(f"preço {_pct_txt(abs(l['preco'] / l['teto'] - 1), 0)} "
+                                       f"{'abaixo' if l['preco'] <= l['teto'] else 'acima'}")
+                                if l["teto"] else "—" for l in linhas]),
+        ("Liquidez diária", [_mi_txt(l["liquidez"], l["moeda"]) for l in linhas]),
+    ]
+    cab = ["Indicador"] + [("▸ " if i == 0 else "") + html.escape(l["papel"]) for i, l in enumerate(linhas)]
+    aviso = ("" if so_acoes or so_fiis else
+             "<div style='font-size:.76em;color:#92400e;margin-top:4px'>Tipos diferentes (ação, FII, ETF ou EUA): "
+             "só as linhas em comum. Compare ativos do mesmo tipo para ver todos os indicadores.</div>")
+    st.html(_caixa_branca("Indicadores lado a lado", _tabela_html(cab, [[r_] + v for r_, v in linhas_tab]) + aviso
+                          + "<div style='font-size:.72em;color:#4b5563;margin-top:6px'>"
+                          f"<b style='color:{cor['bom']}'>azul</b>: leitura favorável · "
+                          f"<b style='color:{cor['ruim']}'>vermelho</b>: ponto de atenção · preto: neutro. Mesmos "
+                          "limiares do cabeçalho do Raio-X; não é recomendação.</div>"))
+    # desempenho: preços desde a mesma data, início = 100
+    series = {}
+    for l in linhas:
+        h = l["historico"]
+        if h is None or len(h) < 2:
+            continue
+        h = pd.Series(h, dtype=float).dropna()
+        h.index = pd.DatetimeIndex(h.index).tz_localize(None) if pd.DatetimeIndex(h.index).tz is not None else h.index
+        series[l["papel"]] = h
+    if len(series) >= 2:
+        inicio = max(h.index[0] for h in series.values())
+        dados_g = []
+        variacao = {}
+        for nome, h in series.items():
+            h = h[h.index >= inicio]
+            base = float(h.iloc[0])
+            variacao[nome] = float(h.iloc[-1]) / base - 1
+            dados_g.append(pd.DataFrame({"Data": h.index, "Ativo": nome, "Início = 100": h.values / base * 100}))
+        dg = pd.concat(dados_g)
+        nomes = [l["papel"] for l in linhas if l["papel"] in series]
+        with st.container(key="vgc_comparacao"):
+            _titulo_cartao(f"Desempenho do preço desde {inicio:%m/%Y} (início = 100)")
+            st.altair_chart(_claro(alt.Chart(dg).mark_line().encode(
+                x=alt.X("Data:T", title=None, axis=alt.Axis(format="%m/%Y")),
+                y=alt.Y("Início = 100:Q", scale=alt.Scale(zero=False)),
+                color=alt.Color("Ativo:N", scale=alt.Scale(domain=nomes, range=_CORES_COMPARACAO[:len(nomes)]),
+                                legend=alt.Legend(orient="top", title=None)),
+                strokeWidth=alt.condition(alt.datum.Ativo == nomes[0], alt.value(3.2), alt.value(1.5)),
+                tooltip=["Ativo:N", alt.Tooltip("Data:T", format="%d/%m/%Y"),
+                         alt.Tooltip("Início = 100:Q", format=".1f")]).properties(height=300)), width="stretch")
+            st.html("<div style='font-size:.84em;color:#374151'>No período: " + " · ".join(
+                f"<b>{n}</b> {_pct_txt(variacao[n], 1, True)}" for n in nomes) + " (só preço, sem proventos)</div>")
+    # DY por ano
+    anos = sorted({a for l in linhas for a in l["dy_anos"]}, reverse=True)[:6]
+    if anos:
+        st.html(_caixa_branca("Dividend yield por ano", _tabela_html(
+            ["Ano"] + [html.escape(l["papel"]) for l in linhas],
+            [[str(a)] + [_pct_txt(l["dy_anos"].get(a)) for l in linhas] for a in anos])
+            + "<div style='font-size:.72em;color:#6b7280;margin-top:6px'>Proventos do ano ÷ preço médio do ano.</div>"))
+
+
 def _limpar_raio_x(origem: str) -> None:
     """Trocou o ativo: apaga o raio-X anterior e o outro campo de escolha
     (lista da carteira × ticker digitado), para não misturar os dois."""
@@ -3583,7 +3772,7 @@ def _limpar_raio_x(origem: str) -> None:
     else:
         st.session_state["rx_lista"] = "—"
     for chave in ("individual_resultado", "individual_ticker", "individual_contexto", "individual_dividendos",
-                  "individual_faixa_12m", "individual_horario"):
+                  "individual_faixa_12m", "individual_horario", "individual_comparados"):
         st.session_state.pop(chave, None)
 
 
@@ -3613,6 +3802,11 @@ with tab_ativo:
             "Histórico", options=list(OPCOES_PERIODO.keys()), format_func=lambda p: OPCOES_PERIODO[p],
             index=list(OPCOES_PERIODO.keys()).index("2y"), key="periodo_individual")
 
+    comparar_txt = st.text_input(
+        f"Comparar com (opcional, até {MAX_COMPARADOS} ativos separados por vírgula)", key="rx_comparar",
+        placeholder="ex: CMIG4, EGIE3, TAEE11",
+        on_change=lambda: st.session_state.pop("individual_comparados", None))
+
     if st.button("🔍 Ver o raio-X", type="secondary"):
         ticker_limpo = ticker_normalizado
         if not ticker_limpo:
@@ -3620,29 +3814,36 @@ with tab_ativo:
         else:
             texto_horario, _ = _info_horario_analise()
             with st.spinner(f"Buscando dados de {ticker_limpo}..."):
-                base_cvm_ind = _base_cvm_recente() if tipo_individual == "fii" else None
-                fonte_individual = FonteComRendimentosConferidos(
-                    fonte_dados, {ticker_limpo: tipo_individual},
-                    lambda t: {"fundamentus": _proventos_fii_em_cache(t),
-                               "cvm": (serie_rendimentos(base_cvm_ind, t, "dy")
-                                       if base_cvm_ind is not None and not base_cvm_ind.empty else None)},
-                    proventos_da_acao=_proventos_acao_em_cache)
-                resultado = analisar_ativo(ticker_limpo, tipo_individual, periodo_individual, fonte_individual,
-                                           cdi_liquido_aa=_cdi_liquido_atual())
-                try:
-                    dividendos_individual = fonte_individual.baixar_dividendos(ticker_limpo)
-                except Exception:
-                    dividendos_individual = pd.Series(dtype=float)
+                resultado, dividendos_individual, ctx_individual = _analisar_para_raio_x(
+                    ticker_limpo, tipo_individual, periodo_individual)
+            # ativos da comparação: mesmo caminho, tipo pela planilha ou pelo formato do código
+            outros = []
+            for bruto in [x for x in comparar_txt.replace(";", ",").split(",") if x.strip()]:
+                t_ = normalizar_ticker(bruto)[0]
+                if t_ and t_ != ticker_limpo and t_ not in outros:
+                    outros.append(t_)
+            comparados, falhas = [], []
+            for t_ in outros[:MAX_COMPARADOS]:
+                tipo_ = tipos_planilha.get(t_) or _heuristica_tipo(t_)
+                with st.spinner(f"Buscando dados de {t_} para a comparação..."):
+                    try:
+                        res_, div_, ctx_ = _analisar_para_raio_x(t_, tipo_, periodo_individual)
+                    except Exception:
+                        res_ = None
+                if res_ is None:
+                    falhas.append(t_.replace(".SA", ""))
+                else:
+                    comparados.append((t_, tipo_, res_, ctx_, div_))
+            st.session_state["individual_comparados"] = {"itens": comparados, "falhas": falhas,
+                                                         "ignorados": [t_.replace(".SA", "")
+                                                                       for t_ in outros[MAX_COMPARADOS:]]}
             st.session_state["individual_ticker"] = ticker_limpo
             st.session_state["individual_tipo"] = tipo_individual
             st.session_state["individual_periodo"] = periodo_individual
             st.session_state["individual_horario"] = texto_horario
             st.session_state["individual_resultado"] = resultado
             st.session_state["individual_dividendos"] = dividendos_individual
-            try:
-                st.session_state["individual_contexto"] = _contexto_para(ticker_limpo, resultado, dividendos_individual)
-            except Exception:
-                st.session_state["individual_contexto"] = None
+            st.session_state["individual_contexto"] = ctx_individual
             try:
                 st.session_state["individual_faixa_12m"] = faixa_12m(fonte_dados.baixar_precos(ticker_limpo, "1y"))
             except Exception:
@@ -3662,6 +3863,21 @@ with tab_ativo:
                                    st.session_state.get("individual_faixa_12m"))
             except Exception as e:
                 st.error(f"Não foi possível montar o raio-X ({e}).")
+            comp = st.session_state.get("individual_comparados") or {}
+            if comp.get("itens"):
+                try:
+                    linhas_c = [_linha_comparacao(ticker_limpo, st.session_state["individual_tipo"], resultado,
+                                                  st.session_state.get("individual_contexto"),
+                                                  st.session_state.get("individual_dividendos"))]
+                    linhas_c += [_linha_comparacao(*item) for item in comp["itens"]]
+                    _renderizar_comparacao(linhas_c)
+                except Exception as e:
+                    st.error(f"Não foi possível montar a comparação ({e}).")
+            if comp.get("falhas"):
+                st.caption("Sem dados suficientes para comparar: " + ", ".join(comp["falhas"]) + ". Confira o código.")
+            if comp.get("ignorados"):
+                st.caption(f"Só os {MAX_COMPARADOS} primeiros entram na comparação; ficaram de fora: "
+                           + ", ".join(comp["ignorados"]) + ".")
             with st.expander("Gráfico técnico (MM50, MM200, RSI e dividendos)"):
                 st.altair_chart(_grafico_preco_completo(resultado.tec.historico,
                                                         st.session_state["individual_dividendos"]), width='stretch')
