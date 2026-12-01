@@ -43,7 +43,8 @@ from carteira_analise.fontes.fundamentus import (buscar_fundamentos_acao, buscar
                                                  buscar_proventos_fii, buscar_proventos_fii_detalhe,
                                                  buscar_referencias_pl)
 from carteira_analise.proventos_ir import a_receber, eh_bdr, proventos_recebidos, resumo_por_ano, sem_data_antigos
-from carteira_analise.vendas_ir import resumo_mensal, situacao_do_mes, vendas_de_acoes
+from carteira_analise.vendas_ir import (NOMES_ABA_IR, apuracao_mensal, ler_prejuizos, resultados_das_vendas,
+                                        resumo_mensal, situacao_do_mes, vendas_de_acoes)
 from carteira_analise.fontes.rendimentos import (FonteComRendimentosConferidos, ajustar_por_desdobramentos,
                                                   conferir_fontes)
 from carteira_analise.contexto import (ATENCAO, BOM, acrescentar_referencias_pl, cdi_liquido_12m,
@@ -715,7 +716,7 @@ with tab_carteira:
                     "Envie um novo arquivo acima para substituir.")
         with col_limpar:
             if st.button("🗑️ Limpar"):
-                for chave in ("planilha_bytes", "planilha_nome", "carteira_cenarios"):
+                for chave in ("planilha_bytes", "planilha_nome", "carteira_cenarios", "prejuizos_planilha"):
                     st.session_state.pop(chave, None)
                 st.rerun()
 
@@ -728,6 +729,7 @@ with tab_carteira:
 
         df_resumo_bruto = achar_aba(abas, NOMES_ABA_RESUMO)
         df_operacoes_bruto = achar_aba(abas, NOMES_ABA_OPERACOES)
+        st.session_state["prejuizos_planilha"] = ler_prejuizos(achar_aba(abas, NOMES_ABA_IR))
 
         if df_resumo_bruto is None and df_operacoes_bruto is None:
             st.warning(
@@ -2842,6 +2844,35 @@ def _renderizar_vendas_ir(dados: dict) -> None:
         f"<div style='font-size:.9em'>{frase}.</div>{barra}"
         "<div style='font-size:.72em;color:#6b7280'>Conta o total vendido no mês (não o lucro), em todas as "
         "corretoras. Só entram as vendas lançadas na planilha.</div>"))
+    # prejuízo a compensar da declaração: da aba IR da planilha, se houver (o usuário pode ajustar aqui)
+    ano = hoje.year
+    da_planilha = (st.session_state.get("prejuizos_planilha") or {}).get(ano - 1)
+    if da_planilha and st.session_state.get("ir_prejuizo_origem") != (ano - 1, da_planilha):
+        st.session_state["ir_prejuizo_acoes"] = da_planilha["acoes"]
+        st.session_state["ir_prejuizo_fii"] = da_planilha["fii"]
+        st.session_state["ir_prejuizo_origem"] = (ano - 1, da_planilha)
+    st.html(f"<div style='font-size:.9em;font-weight:700;color:#1e3a8a;margin-top:6px'>Prejuízo a compensar em "
+            f"31/12/{ano - 1}, da sua declaração</div>")
+    c1, c2, c3 = st.columns([1, 1, 2])
+    with c1:
+        prej_acoes = st.number_input("Ações: mercado à vista (operações comuns)", min_value=0.0, step=100.0, format="%.2f",
+                                     key="ir_prejuizo_acoes")
+    with c2:
+        prej_fii = st.number_input("FIIs", min_value=0.0, step=100.0, format="%.2f", key="ir_prejuizo_fii")
+    with c3:
+        if da_planilha:
+            st.caption(f"✅ Lido da aba IR da sua planilha (ano {ano - 1}). Pode ajustar aqui; para guardar, "
+                       "altere a aba IR.")
+        else:
+            st.caption(f"Na declaração de {ano} (ano-base {ano - 1}), ficha Renda Variável: ações, linha \"Prejuízo a "
+                       "compensar\" de dezembro em operações comuns (mercado à vista); FIIs, coluna \"Prejuízo a "
+                       f"compensar\" na linha DEZ. Para não digitar a cada visita, crie na planilha uma aba IR com as "
+                       f"colunas Ano, Prejuízo ações e Prejuízo FIIs (linha {ano - 1}), como no modelo.")
+    grupos = {t: {"Ações": "acao", "ETFs": "etf", "FIIs": "fii"}[m["tipo"]] for t, m in dados["meta"].items()
+              if m["mercado"] == "B3" and m["tipo"] in ("Ações", "ETFs", "FIIs") and not eh_bdr(t)}
+    resultados = resultados_das_vendas(dados["ops"], grupos)
+    apuracao = apuracao_mensal(resultados, ano, prej_acoes, prej_fii)
+    apur = {r["mes"]: r for _, r in apuracao.iterrows()}
     if resumo.empty:
         st.caption("Nenhuma venda de ações da B3 na planilha.")
     else:
@@ -2850,8 +2881,18 @@ def _renderizar_vendas_ir(dados: dict) -> None:
             return " · ".join(partes) + (f" e mais {len(ativos) - 3}" if len(ativos) > 3 else "")
 
         def situacao_txt(r):
-            if r["acima"]:
-                txt = f"<b style='color:{_COR_SINAL['ruim']}'>acima: ganho do mês tributável</b>"
+            ap = apur.get(r["mes"]) if apur is not None else None
+            if r["acima"] and ap is not None:
+                if ap["imposto"] > 0.005:
+                    txt = (f"<b style='color:{_COR_SINAL['ruim']}'>acima: IR estimado {fv(ap['imposto'])}</b>"
+                           "<div style='font-size:.72em;color:#6b7280'>DARF até o último dia útil do mês seguinte</div>")
+                elif ap["resultado_acoes"] + ap["resultado_etf"] <= 0:
+                    txt = f"<span style='color:{_COR_SINAL['bom']}'>acima, mas sem ganho no mês</span>"
+                else:
+                    txt = f"<span style='color:{_COR_SINAL['bom']}'>acima, ganho compensado com prejuízo</span>"
+            elif r["acima"]:
+                txt = (f"<b style='color:{_COR_SINAL['ruim']}'>acima do limite</b>"
+                       "<div style='font-size:.72em;color:#6b7280'>ganho tributável, salvo prejuízo a compensar</div>")
             else:
                 txt = f"<span style='color:{_COR_SINAL['bom']}'>dentro do limite</span>"
             if r["mesmo_dia"]:
@@ -2863,10 +2904,43 @@ def _renderizar_vendas_ir(dados: dict) -> None:
                     for _, r in resumo.iterrows()]
         st.html(_caixa_branca("Meses com vendas de ações", _tabela_html(
             ["Mês", "Vendido", "Ativos vendidos", "Situação"], linhas_v)))
+    _renderizar_apuracao_ir(apuracao, ano, nome_mes, fv)
     st.caption("Isenção de IR sobre o ganho na venda de ações no mercado à vista quando o total vendido no mês "
                "não passa de R$ 20 mil, somando lote padrão e fracionário (units entram como ações). Sem essa isenção: "
                "day trade (20%), FIIs (20% sobre o ganho), ETFs e BDRs. Prejuízos podem ser compensados com ganhos "
-               "futuros do mesmo tipo. Acompanhamento, não apuração de imposto: confira com um contador.")
+               "futuros do mesmo tipo. Acompanhamento e estimativa: confira com um contador.")
+
+
+def _renderizar_apuracao_ir(apuracao: pd.DataFrame, ano: int, nome_mes, fv) -> None:
+    """Apuração mês a mês do ano corrente (estimativa), como na ficha de Renda Variável."""
+    meses = apuracao[(apuracao["vendas_acoes"] > 0) | (apuracao["resultado_etf"] != 0) | (apuracao["vendas_fii"] > 0)]
+    if meses.empty:
+        return
+    sinal = lambda v: (f"<span style='color:{_COR_SINAL['ruim']}'>−{fv(abs(v))}</span>" if v < -0.005
+                       else (fv(v) if abs(v) > 0.005 else "—"))
+    imposto = lambda v: f"<b style='color:{_COR_SINAL['ruim']}'>{fv(v)}</b>" if v > 0.005 else "—"
+    linhas_a = []
+    for _, r in meses.iterrows():
+        acoes = r["resultado_acoes"] + r["resultado_etf"]
+        obs = "isento (até R$ 20 mil)" if r["isento"] else ""
+        linhas_a.append([nome_mes(r["mes"]), sinal(acoes) + (f"<div style='font-size:.72em;color:#6b7280'>{obs}</div>"
+                                                             if obs else ""),
+                         fv(r["prejuizo_final"]), imposto(r["imposto"]),
+                         sinal(r["resultado_fii"]), fv(r["prejuizo_fii_final"]), imposto(r["imposto_fii"])])
+    fim = apuracao.iloc[-1]
+    total_ir = float(apuracao["imposto"].sum() + apuracao["imposto_fii"].sum())
+    rodape = (f"<div style='font-size:.8em;margin-top:6px'>Prejuízo a compensar ao fim de {ano}: ações "
+              f"<b>{fv(fim['prejuizo_final'])}</b> · FIIs <b>{fv(fim['prejuizo_fii_final'])}</b> · IR estimado no ano: "
+              f"<b>{fv(total_ir) if total_ir > 0.005 else 'nenhum'}</b></div>"
+              "<div style='font-size:.72em;color:#6b7280;margin-top:4px'>Resultado = venda − preço médio de compra "
+              "(com os custos que você lançou no preço). Mercados considerados: ações no mercado à vista (lote padrão "
+              "e fracionário), ETFs e FIIs. Fora: opções, termo, futuros e day trade. Ganho de ações em mês isento não "
+              "consome prejuízo; perdas entram sempre. ETFs entram com as ações, sem isenção. Não inclui o IR retido "
+              "de 0,005%. "
+              "Estimativa: confira com um contador.</div>")
+    st.html(_caixa_branca(f"Apuração de {ano} (estimativa)", _tabela_html(
+        ["Mês", "Resultado ações à vista e ETFs", "Prejuízo a compensar", "IR 15%", "Resultado FIIs",
+         "Prejuízo FIIs", "IR 20%"], linhas_a) + rodape))
 
 
 def _renderizar_proventos_ir(dados: dict) -> None:
