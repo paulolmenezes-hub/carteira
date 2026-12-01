@@ -58,3 +58,21 @@ def test_conciliar():
     assert abs(r["totais"]["dividendos"]["b3"] - (355.46 + 1561.84 + 419.18)) < 1e-9
     assert r["contagem"]["ok"] == 2
     assert abs(r["totais"]["dividendos"]["b3_planilha"] - (355.46 + 1561.84)) < 1e-9  # sem a EGIE3
+
+
+def test_extrato_de_proventos_recebidos():
+    from carteira_analise.informe_b3 import periodo_do_informe
+    df = pd.DataFrame({
+        "Produto": ["BTLG11 - BTG PACTUAL LOGISTICA FII", "CRI - TRUE SECURITIZADORA S/A",
+                    "CXSE3 - CAIXA SEGURIDADE", "Tesouro IPCA+ 2037", None, None],
+        "Pagamento": ["25/11/2026", "24/11/2026", "17/11/2026", "16/11/2026", None, None],
+        "Tipo de Evento": ["Rendimento", "PAGAMENTO DE JUROS", "Dividendo", "Juros", None, None],
+        "Instituição": ["X"] * 4 + [None, None], "Quantidade": [146, 41, 700, 1.76, None, None],
+        "Preço unitário": [0.81, 2.39, 0.35, 141.1, None, None],
+        "Valor líquido": [118.26, 98.08, 245.0, 248.34, None, "Total"],
+    })
+    inf = ler_proventos_informe({"Proventos Recebidos": df})
+    assert list(inf["ticker"]) == ["BTLG11", "CXSE3"]  # renda fixa e Tesouro fora
+    ano, ini, fim = periodo_do_informe(inf)
+    assert ano == 2026 and ini == pd.Timestamp("2026-11-17") and fim == pd.Timestamp("2026-11-25")
+    assert periodo_do_informe(ler_proventos_informe(_informe())) is None  # consolidado: sem datas
