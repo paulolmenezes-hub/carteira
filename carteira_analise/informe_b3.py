@@ -1,6 +1,8 @@
-"""Conferência dos proventos do painel com o relatório consolidado anual da B3
-(Área do Investidor > Relatórios > Consolidado anual, aba "Proventos
-Recebidos": Produto, Tipo de Evento, Valor líquido).
+"""Conferência dos proventos do painel com os arquivos da B3 (Área do
+Investidor): o relatório consolidado anual (aba "Proventos Recebidos":
+Produto, Tipo de Evento, Valor líquido) ou o extrato de proventos recebidos
+(mesmas colunas e mais Pagamento e Quantidade), que serve para o ano em
+andamento. Produtos que não são da bolsa (CRI, CDB, LCA, Tesouro) ficam de fora.
 
 Não faz I/O: recebe as abas já lidas (``pd.read_excel(..., sheet_name=None)``)
 e a tabela do ano do painel (``proventos_ir.resumo_por_ano``). O informe fica
@@ -61,9 +63,14 @@ def ano_do_nome(nome_arquivo: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+_CODIGO_BOLSA = re.compile(r"[A-Z]{4}\d{1,2}B?")
+
+
 def ler_proventos_informe(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
     """Aba de proventos do informe -> DataFrame (produto, ticker, recibo,
-    categoria, evento, valor). None se o arquivo não tiver essa aba."""
+    categoria, evento, valor, pagamento). ``pagamento`` só vem no extrato de
+    proventos recebidos (NaT no consolidado). None se o arquivo não tiver
+    essa aba."""
     aba = next((df for nome, df in abas.items() if "provento" in _sem_acento(nome)), None)
     if aba is None or aba.empty:
         return None
@@ -71,6 +78,7 @@ def ler_proventos_informe(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
     c_prod = next((colunas[k] for k in colunas if k.startswith("produto")), None)
     c_tipo = next((colunas[k] for k in colunas if "tipo" in k and "evento" in k), None)
     c_valor = next((colunas[k] for k in colunas if "valor liquido" in k), None)
+    c_pag = next((colunas[k] for k in colunas if k.startswith("pagamento")), None)
     if not (c_prod and c_tipo and c_valor):
         return None
     linhas = []
@@ -78,11 +86,27 @@ def ler_proventos_informe(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
         produto, evento, valor = r[c_prod], r[c_tipo], _numero(r[c_valor])
         if pd.isna(produto) or pd.isna(evento) or valor is None:
             continue  # linhas de total e em branco
+        codigo = str(produto).strip().upper().split(" ")[0]
+        if not _CODIGO_BOLSA.fullmatch(codigo):
+            continue  # renda fixa e Tesouro: fora da conferência
         ticker, recibo = ticker_base(produto)
-        linhas.append({"produto": str(produto).strip(), "ticker": ticker, "recibo": recibo,
+        pag = pd.to_datetime(r[c_pag], dayfirst=True, errors="coerce") if c_pag else pd.NaT
+        linhas.append({"produto": str(produto).strip().split(" ")[0], "ticker": ticker, "recibo": recibo,
                        "categoria": _CATEGORIAS.get(_sem_acento(evento), "outro"),
-                       "evento": str(evento).strip(), "valor": valor})
-    return pd.DataFrame(linhas, columns=["produto", "ticker", "recibo", "categoria", "evento", "valor"])
+                       "evento": str(evento).strip(), "valor": valor, "pagamento": pag})
+    return pd.DataFrame(linhas, columns=["produto", "ticker", "recibo", "categoria", "evento", "valor", "pagamento"])
+
+
+def periodo_do_informe(informe: pd.DataFrame) -> tuple[int, pd.Timestamp, pd.Timestamp] | None:
+    """(ano, primeira, última data de pagamento) do extrato de proventos
+    recebidos; None no consolidado anual (sem datas) ou se as datas cobrirem
+    mais de um ano."""
+    if informe is None or "pagamento" not in informe or informe["pagamento"].isna().all():
+        return None
+    d = pd.to_datetime(informe["pagamento"]).dropna()
+    if d.dt.year.nunique() != 1:
+        return None
+    return int(d.dt.year.iloc[0]), d.min(), d.max()
 
 
 def _bate(painel: float, b3: float) -> bool:
