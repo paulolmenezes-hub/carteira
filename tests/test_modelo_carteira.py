@@ -19,7 +19,7 @@ def _ler(caminho):
 
 def test_modelo_existe_e_tem_as_tres_abas():
     abas = pd.read_excel(MODELO, sheet_name=None)
-    assert list(abas) == ["Resumo", "Operações", "Instruções"]
+    assert list(abas) == ["Instruções", "Resumo", "Operações"]
 
 
 def test_modelo_e_lido_sem_avisos():
