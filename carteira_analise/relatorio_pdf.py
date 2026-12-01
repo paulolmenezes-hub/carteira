@@ -237,7 +237,8 @@ def gerar_relatorio(d: dict) -> bytes:
         ("Proventos", reais(r.get("proventos")), "recebidos no período", VERDE),
         ("Resultado", reais(r.get("resultado"), sinal=True), "patrimônio − aportes + proventos",
          VERDE if (r.get("resultado") or 0) >= 0 else VERMELHO),
-        ("Rentabilidade", pct(r["rentabilidade"]), "<br/>".join(rent_det), AZUL),
+        ("Rentabilidade", pct(r["rentabilidade"]), "<br/>".join(rent_det),
+         VERMELHO if (r.get("rentabilidade") or 0) < 0 else AZUL),
     ], est))
     h.append(Spacer(1, 6))
     destaques = d.get("destaques") or []
