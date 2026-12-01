@@ -3,7 +3,8 @@
 Para cada provento registrado no Fundamentus (tipo e data de pagamento),
 calcula o que a planilha recebeu: quantidade na data-com (escala da época,
 como o valor por ação do Fundamentus) x valor por ação. Separa dividendos
-(isentos) e JCP (15% de IR retido na fonte; declara-se o líquido) e agrupa
+(isentos) e JCP (IR retido na fonte: 15% até 2025, 17,5% desde 2026; declara-se o
+líquido) e agrupa
 pelo ANO DO PAGAMENTO, que é o que vale na declaração. Serve para conferir e
 organizar: o documento oficial é o informe de rendimentos da corretora ou
 da empresa.
@@ -12,7 +13,17 @@ from __future__ import annotations
 
 import pandas as pd
 
-ALIQUOTA_JCP = 0.15
+ALIQUOTA_JCP = 0.15         # pagamentos até 31/12/2025
+ALIQUOTA_JCP_2026 = 0.175   # pagos ou creditados desde 01/01/2026 (Lei Complementar 224/2025)
+
+
+def aliquota_jcp(pagamento, data_com=None) -> float:
+    """IR retido no JCP pela data do pagamento (ou crédito); sem data de
+    pagamento, pela data-com."""
+    data = pagamento if pagamento is not None and not pd.isna(pagamento) else data_com
+    if data is None or pd.isna(data):
+        return ALIQUOTA_JCP_2026
+    return ALIQUOTA_JCP_2026 if pd.Timestamp(data).year >= 2026 else ALIQUOTA_JCP
 
 
 def quantidade_na_data_com(ops: list[dict], data_com) -> float:
@@ -44,7 +55,7 @@ def proventos_recebidos(ticker: str, ops: list[dict], detalhe: pd.DataFrame | No
         if q <= 1e-9:
             continue
         bruto = q * float(p["valor"])
-        ir = bruto * ALIQUOTA_JCP if p["tipo"] == "jcp" else 0.0
+        ir = bruto * aliquota_jcp(p["pagamento"], p["data_com"]) if p["tipo"] == "jcp" else 0.0
         linhas.append({"ticker": ticker, "data_com": p["data_com"], "pagamento": p["pagamento"], "tipo": p["tipo"],
                        "quantidade": q, "bruto": bruto, "ir_retido": ir, "liquido": bruto - ir})
     return pd.DataFrame(linhas, columns=colunas)
