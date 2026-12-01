@@ -75,3 +75,16 @@ def test_a_receber_ignora_sem_data_antigo():
 def test_bdr():
     from carteira_analise.proventos_ir import eh_bdr
     assert eh_bdr("NVDC34.SA") and not eh_bdr("PETR4.SA") and not eh_bdr("KLBN11.SA")
+
+
+def test_aliquota_jcp_por_data_de_pagamento():
+    import pandas as pd
+    from carteira_analise.proventos_ir import aliquota_jcp, proventos_recebidos
+    assert aliquota_jcp(pd.Timestamp("2025-12-30")) == 0.15
+    assert aliquota_jcp(pd.Timestamp("2026-01-05"), pd.Timestamp("2025-12-15")) == 0.175  # aprovado em 2025, pago em 2026
+    assert aliquota_jcp(pd.NaT, pd.Timestamp("2026-03-01")) == 0.175
+    ops = [{"tipo": "compra", "quantidade": 100, "data": pd.Timestamp("2025-01-02")}]
+    det = pd.DataFrame({"data_com": pd.to_datetime(["2025-06-30", "2025-12-15"]), "valor": [1.0, 1.0],
+                        "tipo": ["jcp", "jcp"], "pagamento": pd.to_datetime(["2025-08-15", "2026-01-20"])})
+    r = proventos_recebidos("ITUB4.SA", ops, det)
+    assert list(r["ir_retido"].round(2)) == [15.0, 17.5]
