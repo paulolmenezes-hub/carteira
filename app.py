@@ -2453,7 +2453,8 @@ def _renderizar_visao_geral() -> None:
             + _kpi_vg("Aportes líquidos", fv(aportes_liq), f"compras {fv(r['aportes'])} − vendas {fv(r['vendas'])}")
             + _kpi_vg("Proventos", fv(r["proventos"]), f"média de {fv(r['proventos_mes'])} por mês", "#0f7f73")
             + _kpi_vg("Resultado no período", fs(res), sub_res, "#15803d" if res >= 0 else "#b91c1c")
-            + _kpi_vg("Rentabilidade (cotas)", _pct_vg(r["rentabilidade"]), sub_rent, "#1e3a8a")
+            + _kpi_vg("Rentabilidade (cotas)", _pct_vg(r["rentabilidade"]), sub_rent,
+                      "#b91c1c" if (r["rentabilidade"] or 0) < 0 else "#1e3a8a")
             + "</div>")
 
     col_conc, col_faixas = st.columns([1, 2])
