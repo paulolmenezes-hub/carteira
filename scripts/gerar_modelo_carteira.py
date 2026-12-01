@@ -24,32 +24,36 @@ RESUMO = [
 
 OPERACOES = [
     ("HGCR11.SA", "Compra", 17, 110.05, date(2019, 12, 18), "FII"),
-    ("HGCR11.SA", "Compra", 28, 110.05, date(2020, 1, 23), "FII"),
     ("HGLG11.SA", "Compra", 9, 155.37, date(2020, 7, 30), "FII"),
-    ("HGLG11.SA", "Venda", 29, 172.40, date(2021, 4, 1), "FII"),
-    ("HGCR11.SA", "Compra", 7, 107.55, date(2022, 4, 12), "FII"),
+    ("HGLG11.SA", "Venda", 29, 172.40, date(2021, 4, 1), "FII"),  # zera a posição: exemplo de encerrada
     ("VALE3.SA", "Compra", 32, 82.99, date(2022, 5, 4), "Ação"),
-    ("VALE3.SA", "Compra", 150, 67.78, date(2022, 7, 18), "Ação"),
-    ("HGCR11.SA", "Venda", 41, 102.83, date(2022, 8, 10), "FII"),
     ("NOBL", "Compra", 1.08454, 92.20, date(2023, 6, 22), "ETF"),
     ("NOBL", "Desdobramento", 3.22638, None, date(2026, 5, 28), "ETF"),  # 1 para 2: +1 cota por cota
     ("VALE3.SA", "Venda", 40, 72.24, date(2026, 8, 13), "Ação"),
     ("POSB11.SA", "Compra", 25, 106.87, date(2026, 9, 17), "ETF"),
 ]
 
+# texto revisto com o retorno dos usuários de teste (01/12/2026)
 INSTRUCOES = [
-    ("Como preencher", None),
+    ("Como preencher", "titulo"),
     ("1. Apague os exemplos e lance os seus ativos. Mantenha os nomes das abas e dos cabeçalhos.", None),
-    ("2. Resumo: o ponto de partida de cada ativo (quantidade, preço médio e data de entrada).", None),
-    ("   Com a aba Operações: lance a primeira compra; a posição de hoje o painel calcula.", None),
-    ("   Só com o Resumo: lance a posição de hoje, com o preço médio e a data de entrada.", None),
-    ("3. Operações (opcional): compras e vendas depois da data do Resumo. Quantidade sempre positiva.", None),
-    ("   Eventos: Bonificação (ações recebidas; preço = custo atribuído ou 0), Desdobramento", None),
-    ("   (ações recebidas; preço em branco) e Grupamento (ações que deixaram de existir; preço em branco).", None),
-    ("4. Ticker: B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL).", None),
-    ("5. Tipo Ativo: Ação, FII ou ETF. Preços em reais (B3) ou dólares (EUA). Datas em dd/mm/aaaa.", None),
+    ("2. Aba Resumo: use de uma destas formas:\n"
+     "   a) Só o Resumo: a posição de hoje de cada ativo (quantidade, preço médio, data de entrada e tipo). "
+     "A análise começa na data de entrada.\n"
+     "   b) Resumo + Operações: no Resumo, a 1ª compra de cada ativo; na aba Operações, tudo o que veio depois. "
+     "O painel calcula a posição de hoje e mostra também vendas, ganho realizado e posições encerradas.", None),
+    ("3. Aba Operações: compras, vendas e eventos posteriores à data do Resumo. Na forma (a), serve para lançar "
+     "as próximas operações a partir da posição de hoje.", None),
+    ("4. Quantidades e preços sempre positivos, nas duas abas.", None),
+    ("5. Eventos (na aba Operações, sempre com data): Bonificação (ações recebidas; preço = custo atribuído ou 0), "
+     "Desdobramento (ações recebidas; preço em branco) e Grupamento (ações que deixaram de existir; "
+     "preço em branco).", None),
+    ("6. Ticker: B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL).", None),
+    ("7. Tipo Ativo: Ação, FII ou ETF. Preços em reais (B3) ou dólares (EUA). Datas em dd/mm/aaaa.", None),
+    ("", None),
     ("A planilha enviada fica só na sua sessão do navegador: não é gravada no servidor.", "nota"),
 ]
+_ALTURAS = {3: 66, 4: 32, 6: 32}  # linhas com quebra de texto
 
 
 def _aba(ws, cabecalho, linhas, larguras, formatos):
@@ -89,15 +93,20 @@ def gerar(saida: Path = SAIDA) -> Path:
     ops.add_data_validation(tipo_op)
     tipo_op.add("B2:B2000")
 
-    instr = wb.create_sheet("Instruções")
-    instr.column_dimensions["A"].width = 100
+    instr = wb.create_sheet("Instruções", 0)  # primeira aba: é o que o usuário vê ao abrir
+    instr.column_dimensions["A"].width = 112
     for texto, estilo in INSTRUCOES:
-        instr.append([texto])
-        cel = instr.cell(instr.max_row, 1)
-        if estilo is None and texto == "Como preencher":
+        instr.append([texto or None])
+        linha = instr.max_row
+        cel = instr.cell(linha, 1)
+        cel.alignment = Alignment(wrap_text=True, vertical="top")
+        if estilo == "titulo":
             cel.font = Font(bold=True, size=13, color="1E3A8A")
         elif estilo == "nota":
             cel.font = Font(italic=True, color="4B5563")
+        if linha in _ALTURAS:
+            instr.row_dimensions[linha].height = _ALTURAS[linha]
+    wb.active = 0
     saida.parent.mkdir(parents=True, exist_ok=True)
     wb.save(saida)
     return saida
