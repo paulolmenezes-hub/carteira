@@ -43,6 +43,7 @@ from carteira_analise.fontes.fundamentus import (buscar_fundamentos_acao, buscar
                                                  buscar_proventos_fii, buscar_proventos_fii_detalhe,
                                                  buscar_referencias_pl)
 from carteira_analise.proventos_ir import a_receber, eh_bdr, proventos_recebidos, resumo_por_ano, sem_data_antigos
+from carteira_analise.vendas_ir import resumo_mensal, situacao_do_mes, vendas_de_acoes
 from carteira_analise.fontes.rendimentos import (FonteComRendimentosConferidos, ajustar_por_desdobramentos,
                                                   conferir_fontes)
 from carteira_analise.contexto import (ATENCAO, BOM, acrescentar_referencias_pl, cdi_liquido_12m,
@@ -54,7 +55,8 @@ from carteira_analise.tabela_indicadores import montar_tabelas
 from carteira_analise.raio_x import (pares_fii, posicao_entre_pares, proventos_por_ano, proximo_provento, risco_12m, tendencia_do_ativo,
                                      selecionar_pares, sinal, sinal_pl, LIMIARES_FII)
 from carteira_analise.relatorio_pdf import gerar_relatorio
-from carteira_analise.informe_b3 import ano_do_nome, conciliar, ler_proventos_informe, resumo_conciliacao
+from carteira_analise.informe_b3 import (ano_do_nome, conciliar, ler_proventos_informe, periodo_do_informe,
+                                         resumo_conciliacao)
 from carteira_analise.metas import (CLASSES as CLASSES_META, METAS_PADRAO, TOLERANCIA_PP, classe_do_ativo, comparar,
                                     dividir_aporte, metas_de_texto, metas_para_texto, LIMITES_PADRAO,
                                     limites_de_texto, limites_para_texto, metas_e_limites, pesos_dos_ativos)
@@ -651,7 +653,7 @@ def _renderizar_dashboard_agrupado(linhas_dashboard: list) -> None:
 st.title("📊 Análise de Carteira — Ações, FIIs e ETFs")
 tab_carteira, tab_visao, tab_dashboard, tab_ativo, tab_metas, tab_ir, tab_guia = st.tabs([
     "📂 Carteira", "🧭 Visão geral", "💼 Dashboard da Carteira", "🔍 Raio-X do ativo", "🎯 Metas",
-    "🧾 Proventos e IR", "📖 Guia de Indicadores",
+    "🧾 Proventos, vendas e IR", "📖 Guia de Indicadores",
 ])
 
 with tab_carteira:
@@ -2736,13 +2738,17 @@ _NOME_CATEGORIA_INFORME = {"dividendos": "Dividendos", "jcp": "JCP líquido", "r
                            "restituicao": "Restituição de capital", "outro": "Outro evento"}
 
 
-def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilha: set[str], fiis: set[str]) -> None:
-    """Compara a tabela do ano com o relatório consolidado anual da B3 enviado pelo usuário."""
-    st.markdown("#### 🔎 Conferir com o informe da B3")
-    st.caption("Baixe na Área do Investidor da B3 (Relatórios → Consolidado → Anual, em Excel) e envie aqui. O "
-               "painel compara ativo por ativo e aponta onde está cada diferença. O arquivo fica só nesta sessão do "
-               "navegador; nada é gravado no servidor.")
-    arquivo = st.file_uploader("Relatório consolidado anual da B3 (.xlsx)", key="ir_informe")
+def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilha: set[str], fiis: set[str],
+                                    recebidos: pd.DataFrame | None = None) -> None:
+    """Compara a tabela do ano com o arquivo da B3 enviado pelo usuário: o
+    consolidado anual (ano fechado) ou o extrato de proventos recebidos (ano
+    em andamento, comparado até a última data de pagamento do extrato)."""
+    st.markdown("#### 🔎 Conferir com a B3")
+    st.caption("Baixe na Área do Investidor da B3, em Excel, e envie aqui. Ano fechado: Relatórios → Consolidado → "
+               "Anual. Ano em andamento: Extratos → Proventos recebidos, de 1º de janeiro até hoje. O painel compara "
+               "ativo por ativo e aponta onde está cada diferença. O arquivo fica só nesta sessão do navegador; nada "
+               "é gravado no servidor.")
+    arquivo = st.file_uploader("Consolidado anual ou extrato de proventos recebidos da B3 (.xlsx)", key="ir_informe")
     if arquivo is None:
         return
     problema = problema_no_formato(arquivo.getvalue(), arquivo.name)
@@ -2755,11 +2761,21 @@ def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilh
         st.error(f"Não foi possível ler o arquivo ({e}).")
         return
     if informe is None or informe.empty:
-        st.warning("O arquivo não tem a aba 'Proventos Recebidos' do relatório consolidado da B3.")
+        st.warning("O arquivo não tem a aba 'Proventos Recebidos' do consolidado anual nem do extrato de "
+                   "proventos recebidos da B3.")
         return
-    ano_arq = ano_do_nome(arquivo.name)
+    periodo = periodo_do_informe(informe)
+    ano_arq = periodo[0] if periodo else ano_do_nome(arquivo.name)
     if ano_arq and ano_arq != ano:
-        st.warning(f"O arquivo parece ser de {ano_arq} e a tabela acima é de {ano}: escolha o mesmo ano.")
+        st.warning(f"O arquivo é de {ano_arq} e a tabela acima é de {ano}: escolha o mesmo ano.")
+        return
+    if periodo:
+        _, ini, fim = periodo
+        st.caption(f"Extrato de proventos recebidos: pagamentos de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}. O painel entra "
+                   f"na comparação só com o que pagou até {fim:%d/%m/%Y}.")
+        if recebidos is not None and len(recebidos):
+            ate = recebidos[pd.to_datetime(recebidos["pagamento"]) <= fim]
+            tab = resumo_por_ano(ate, ano)
     c = conciliar(informe, tab, tickers_planilha, fiis)
     resumo = resumo_conciliacao(c)
     fv = lambda v: formatar_valor(v, "R$")
@@ -2800,14 +2816,69 @@ def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilh
             st.html(_tabela_html(cab, linhas(ok)))
 
 
+_MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+
+
+def _renderizar_vendas_ir(dados: dict) -> None:
+    """Vendas de ações da B3 por mês × o limite de isenção de R$ 20 mil."""
+    st.markdown("#### Vendas de ações e o limite de R$ 20 mil")
+    elegiveis = {t for t, m in dados["meta"].items() if m["mercado"] == "B3" and m["tipo"] == "Ações" and not eh_bdr(t)}
+    resumo = resumo_mensal(vendas_de_acoes(dados["ops"], elegiveis))
+    hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    mes_atual = pd.Period(hoje, "M")
+    sit = situacao_do_mes(resumo, mes_atual)
+    fv = lambda v: formatar_valor(v, "R$")
+    nome_mes = lambda m: f"{_MESES_CURTOS[m.month - 1]}/{m.year}"
+    cor = "#b91c1c" if sit["acima"] else ("#d9831c" if sit["uso"] >= 0.8 else "#1d4ed8")
+    if sit["acima"]:
+        frase = (f"<b style='color:{cor}'>passou de R$ 20 mil</b>: o ganho com ações neste mês é tributável "
+                 "(15%, DARF até o último dia útil do mês seguinte)")
+    else:
+        frase = f"ainda cabem <b style='color:{cor}'>{fv(sit['folga'])}</b> em vendas de ações sem IR sobre o ganho"
+    barra = (f"<div style='background:#e5e7eb;border-radius:6px;height:10px;margin:8px 0 4px'>"
+             f"<div style='width:{sit['uso'] * 100:.0f}%;background:{cor};height:10px;border-radius:6px'></div></div>")
+    st.html(_caixa_branca(
+        f"{nome_mes(mes_atual).capitalize()}: vendido {fv(sit['total'])} de R$ 20.000,00",
+        f"<div style='font-size:.9em'>{frase}.</div>{barra}"
+        "<div style='font-size:.72em;color:#6b7280'>Conta o total vendido no mês (não o lucro), em todas as "
+        "corretoras. Só entram as vendas lançadas na planilha.</div>"))
+    if resumo.empty:
+        st.caption("Nenhuma venda de ações da B3 na planilha.")
+    else:
+        def ativos_txt(ativos):
+            partes = [f"{t.replace('.SA', '')} {fv(v)}" for t, v in list(ativos.items())[:3]]
+            return " · ".join(partes) + (f" e mais {len(ativos) - 3}" if len(ativos) > 3 else "")
+
+        def situacao_txt(r):
+            if r["acima"]:
+                txt = f"<b style='color:{_COR_SINAL['ruim']}'>acima: ganho do mês tributável</b>"
+            else:
+                txt = f"<span style='color:{_COR_SINAL['bom']}'>dentro do limite</span>"
+            if r["mesmo_dia"]:
+                txt += ("<div style='font-size:.72em;color:#92400e'>compra e venda no mesmo dia ("
+                        + ", ".join(t.replace(".SA", "") for t in r["mesmo_dia"])
+                        + "): pode ser day trade, que não tem isenção</div>")
+            return txt
+        linhas_v = [[nome_mes(r["mes"]), fv(r["total"]), ativos_txt(r["ativos"]), situacao_txt(r)]
+                    for _, r in resumo.iterrows()]
+        st.html(_caixa_branca("Meses com vendas de ações", _tabela_html(
+            ["Mês", "Vendido", "Ativos vendidos", "Situação"], linhas_v)))
+    st.caption("Isenção de IR sobre o ganho na venda de ações no mercado à vista quando o total vendido no mês "
+               "não passa de R$ 20 mil, somando lote padrão e fracionário (units entram como ações). Sem essa isenção: "
+               "day trade (20%), FIIs (20% sobre o ganho), ETFs e BDRs. Prejuízos podem ser compensados com ganhos "
+               "futuros do mesmo tipo. Acompanhamento, não apuração de imposto: confira com um contador.")
+
+
 def _renderizar_proventos_ir(dados: dict) -> None:
     """Dividendos e JCP (ações) e rendimentos (FIIs) da B3 por ano de
     pagamento, para conferir a declaração do IR."""
-    st.caption("Pelo ano do PAGAMENTO, que é o que vale na declaração. Ações: dividendos isentos; JCP com 15% "
-               "retidos na fonte (declara-se o líquido, tributação exclusiva). FIIs: rendimentos isentos para pessoa "
-               "física nas condições da lei; amortização é devolução de capital (reduz o custo, não é rendimento). "
-               "Quantidade da sua planilha na data-com × valor por cota informado (Fundamentus). Para conferir: o "
-               "documento oficial é o informe de rendimentos da corretora ou do emissor.")
+    st.caption("Pelo ano do PAGAMENTO, que é o que vale na declaração. Ações: dividendos isentos (ficha Rendimentos "
+               "Isentos, código 09; desde 2026, retenção de 10% se a mesma empresa pagar mais de R$ 50 mil no mês a "
+               "você); JCP com IR retido na fonte de 15% até 2025 e 17,5% desde 2026, declarado pelo líquido (ficha "
+               "Tributação Exclusiva, código 10). FIIs: rendimentos isentos para pessoa física nas condições da lei; "
+               "amortização é devolução de capital (reduz o custo, não é rendimento). Quantidade da sua planilha na "
+               "data-com × valor por cota informado (Fundamentus). Para conferir: o documento oficial é o informe de "
+               "rendimentos da corretora ou do emissor.")
     b3 = {t: m for t, m in dados["meta"].items() if m["mercado"] == "B3"}
     acoes = sorted(t for t, m in b3.items() if m["tipo"] == "Ações" and not eh_bdr(t))
     fiis = sorted(t for t, m in b3.items() if m["tipo"] == "FIIs")
@@ -2852,12 +2923,13 @@ def _renderizar_proventos_ir(dados: dict) -> None:
         st.info(f"Nenhum pagamento em {ano}.")
     else:
         tabela(acoes, ["dividendos", "jcp_bruto", "ir_retido", "jcp_liquido"],
-               ["Dividendos (isentos)", "JCP bruto", "IR retido (15%)", "JCP líquido"], f"Ações — pagos em {ano}")
+               ["Dividendos (isentos)", "JCP bruto", f"IR retido ({'17,5' if ano >= 2026 else '15'}%)", "JCP líquido"],
+               f"Ações — pagos em {ano}")
         tabela(fiis, ["rendimentos", "amortizacao"], ["Rendimentos (isentos)", "Amortização (devolução de capital)"],
                f"FIIs — pagos em {ano}")
         planilha_ir = io.BytesIO()
         renomear = {"ticker": "Ativo", "dividendos": "Dividendos (isentos)", "jcp_bruto": "JCP bruto",
-                    "ir_retido": "IR retido (15%)", "jcp_liquido": "JCP líquido",
+                    "ir_retido": f"IR retido ({'17,5' if ano >= 2026 else '15'}%)", "jcp_liquido": "JCP líquido",
                     "rendimentos": "Rendimentos FII (isentos)", "amortizacao": "Amortização FII",
                     "total_liquido": "Total líquido"}
         with pd.ExcelWriter(planilha_ir, engine="openpyxl") as w:
@@ -2875,7 +2947,7 @@ def _renderizar_proventos_ir(dados: dict) -> None:
                                 "liquido": "Líquido"}).to_excel(w, sheet_name="Detalhe", index=False)
         st.download_button(f"⬇️ Baixar {ano} em Excel", planilha_ir.getvalue(), file_name=f"proventos_ir_{ano}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        _renderizar_conferencia_informe(tab, ano, {nome(t) for t in b3}, {nome(t) for t in fiis})
+        _renderizar_conferencia_informe(tab, ano, {nome(t) for t in b3}, {nome(t) for t in fiis}, recebidos)
     pend = a_receber(recebidos, hoje)
     if pend is not None and len(pend):
         tipo_txt = {"jcp": "JCP", "dividendo": "Dividendo", "rendimento": "Rendimento", "amortizacao": "Amortização",
@@ -3990,7 +4062,7 @@ with tab_dashboard:
 # ABA — Proventos e IR
 # =============================================================================
 with tab_ir:
-    st.subheader("🧾 Proventos e IR")
+    st.subheader("🧾 Proventos, vendas e IR")
     if bytes_planilha is None:
         st.info("Envie um arquivo Excel na aba 'Carteira' para ver os proventos para o IR.")
     elif "carteira_linhas_ganho" not in st.session_state:
@@ -4004,6 +4076,11 @@ with tab_ir:
                                                   st.session_state.get("carteira_tipos_confirmados", {}))
                 st.session_state["visao_geral_dados"] = dados_ir
             if dados_ir:
+                try:
+                    _renderizar_vendas_ir(dados_ir)
+                except Exception as e:
+                    st.error(f"Não foi possível montar as vendas do mês ({e}).")
+                st.markdown("#### Proventos para a declaração")
                 _renderizar_proventos_ir(dados_ir)
         except Exception as e:
             st.error(f"Não foi possível montar a tabela do IR ({e}).")
@@ -4028,7 +4105,7 @@ with tab_guia:
             "avisos de tendência (Raio-X e cards) |\n"
             "| **Quanto** ter de cada classe e de cada ativo? | 🎯 Metas: percentual por classe e limite por ativo |\n"
             "| Como a carteira **evoluiu**? | 🧭 Visão geral: patrimônio, rentabilidade × CDI, proventos |\n"
-            "| O que **declarar**? | 🧾 Proventos e IR: dividendos, JCP e rendimentos por ano de pagamento |\n\n"
+            "| O que **declarar**? | 🧾 Proventos, vendas e IR: dividendos, JCP e rendimentos por ano de pagamento |\n\n"
             "Defina as regras antes (metas, limites e faixas) e use o painel para ver quando a carteira se "
             "afasta delas."
         )
