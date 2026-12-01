@@ -50,10 +50,12 @@ INSTRUCOES = [
      "preço em branco).", None),
     ("6. Ticker: B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL).", None),
     ("7. Tipo Ativo: Ação, FII ou ETF. Preços em reais (B3) ou dólares (EUA). Datas em dd/mm/aaaa.", None),
+    ("8. Aba IR (opcional): o prejuízo a compensar em 31/12 de cada ano, da sua declaração (ficha Renda Variável: "
+     "ações no mercado à vista, operações comuns; FIIs, linha DEZ). O painel usa o do ano anterior na apuração.", None),
     ("", None),
     ("A planilha enviada fica só na sua sessão do navegador: não é gravada no servidor.", "nota"),
 ]
-_ALTURAS = {3: 66, 4: 32, 6: 32}  # linhas com quebra de texto
+_ALTURAS = {3: 66, 4: 32, 6: 32, 9: 32}  # linhas com quebra de texto
 
 
 def _aba(ws, cabecalho, linhas, larguras, formatos):
@@ -92,6 +94,10 @@ def gerar(saida: Path = SAIDA) -> Path:
                              allow_blank=True)
     ops.add_data_validation(tipo_op)
     tipo_op.add("B2:B2000")
+
+    ir = wb.create_sheet("IR")
+    _aba(ir, ["Ano", "Prejuízo ações", "Prejuízo FIIs"], [(2025, 0, 0)], [10, 18, 18],
+         {"B": "#,##0.00", "C": "#,##0.00"})
 
     instr = wb.create_sheet("Instruções", 0)  # primeira aba: é o que o usuário vê ao abrir
     instr.column_dimensions["A"].width = 112
