@@ -26,6 +26,8 @@ def test_ticker_base_e_ano():
     assert ticker_base("CPTS11B") == ("CPTS11", True)
     assert ticker_base("KLBN11") == ("KLBN11", False)
     assert ticker_base("PETR4") == ("PETR4", False)
+    assert ticker_base("HGCR13") == ("HGCR11", True) and ticker_base("MXRF14") == ("MXRF11", True)
+    assert ticker_base("TAEE11") == ("TAEE11", False)
     assert ano_do_nome("relatorio-consolidado-anual-2025.xlsx") == 2025 and ano_do_nome("x.xlsx") is None
 
 
