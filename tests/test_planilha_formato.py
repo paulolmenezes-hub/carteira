@@ -14,3 +14,11 @@ def test_formatos_aceitos_e_recusados():
     assert "Planilha Google" in problema_no_formato(b'{"url": "https://docs.google.com/spreadsheets/d/x"}', "c.gsheet")
     assert "CSV" in problema_no_formato(b"ticker;qtd\nVALE3;10", "c.csv")
     assert "não é uma planilha" in problema_no_formato(b"%PDF-1.4", "c.pdf")
+
+
+def test_recibo_de_fii_vira_o_fundo():
+    from carteira_analise.planilha import normalizar_ticker
+    assert normalizar_ticker("XPML13") == ("XPML11.SA", True)
+    assert normalizar_ticker("hgcr14.sa") == ("HGCR11.SA", True)
+    assert normalizar_ticker("TAEE11") == ("TAEE11.SA", True)
+    assert normalizar_ticker("BBAS3.SA") == ("BBAS3.SA", False)
