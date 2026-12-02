@@ -50,10 +50,13 @@ def _numero(v) -> float | None:
 
 
 def ticker_base(produto: str) -> tuple[str, bool]:
-    """Código de negociação sem o recibo de subscrição: "CPTS11B" -> ("CPTS11", True)."""
+    """Código de negociação sem o recibo de subscrição: "CPTS11B" -> ("CPTS11", True);
+    "HGCR13" -> ("HGCR11", True)."""
     p = str(produto).strip().upper().split(" ")[0]
     if re.fullmatch(r"[A-Z]{4}\d{1,2}B", p):
         return p[:-1], True
+    if re.fullmatch(r"[A-Z]{4}1[2-5]", p):  # recibo de subscrição de FII (HGCR13, MXRF14) -> o fundo
+        return p[:4] + "11", True
     return p, False
 
 
