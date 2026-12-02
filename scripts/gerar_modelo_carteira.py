@@ -1,6 +1,6 @@
 """Gera modelos/modelo_carteira.xlsx, o arquivo que a aba Carteira oferece
-para download. Exemplos tirados da carteira do usuário-piloto (Base
-Operações, 18/11/2026), sem as linhas vazias e com as vendas em quantidade
+para download: abas Instruções, Operações e IR. Exemplos tirados da carteira
+do usuário-piloto (Base Operações, 18/11/2026), com as vendas em quantidade
 positiva. Rodar: python scripts/gerar_modelo_carteira.py"""
 from datetime import date
 from pathlib import Path
@@ -11,51 +11,46 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 SAIDA = Path(__file__).resolve().parent.parent / "modelos" / "modelo_carteira.xlsx"
 
-RESUMO = [
-    ("VALE3.SA", 33, 78.28, date(2021, 12, 20), "Ação"),
-    ("BRK-B", 1.25, 318.98, date(2023, 5, 25), "Ação"),
-    ("IAU", 5.41004, 36.97, date(2023, 5, 25), "ETF"),
-    ("NOBL", 2.14184, 93.38, date(2023, 6, 20), "ETF"),
-    ("POSB11.SA", 29, 106.51, date(2026, 9, 10), "ETF"),
-    ("SCVB11.SA", 70, 76.43, date(2026, 10, 26), "ETF"),
-    ("HGLG11.SA", 20, 142.97, date(2019, 7, 24), "FII"),
-    ("HGCR11.SA", 49, 108.54, date(2019, 9, 4), "FII"),
-]
-
+# Formato de uma aba só (02/12/2026): cada compra, venda ou evento é uma linha. A antiga aba Resumo
+# (primeira compra de cada ativo) virou compra comum; planilhas antigas com Resumo continuam sendo lidas.
 OPERACOES = [
+    ("HGLG11.SA", "Compra", 20, 142.97, date(2019, 7, 24), "FII"),
+    ("HGCR11.SA", "Compra", 49, 108.54, date(2019, 9, 4), "FII"),
     ("HGCR11.SA", "Compra", 17, 110.05, date(2019, 12, 18), "FII"),
     ("HGLG11.SA", "Compra", 9, 155.37, date(2020, 7, 30), "FII"),
     ("HGLG11.SA", "Venda", 29, 172.40, date(2021, 4, 1), "FII"),  # zera a posição: exemplo de encerrada
+    ("VALE3.SA", "Compra", 33, 78.28, date(2021, 12, 20), "Ação"),
     ("VALE3.SA", "Compra", 32, 82.99, date(2022, 5, 4), "Ação"),
+    ("BRK-B", "Compra", 1.25, 318.98, date(2023, 5, 25), "Ação"),
+    ("IAU", "Compra", 5.41004, 36.97, date(2023, 5, 25), "ETF"),
+    ("NOBL", "Compra", 2.14184, 93.38, date(2023, 6, 20), "ETF"),
     ("NOBL", "Compra", 1.08454, 92.20, date(2023, 6, 22), "ETF"),
     ("NOBL", "Desdobramento", 3.22638, None, date(2026, 5, 28), "ETF"),  # 1 para 2: +1 cota por cota
     ("VALE3.SA", "Venda", 40, 72.24, date(2026, 8, 13), "Ação"),
+    ("POSB11.SA", "Compra", 29, 106.51, date(2026, 9, 10), "ETF"),
     ("POSB11.SA", "Compra", 25, 106.87, date(2026, 9, 17), "ETF"),
+    ("SCVB11.SA", "Compra", 70, 76.43, date(2026, 10, 26), "ETF"),
 ]
 
-# texto revisto com o retorno dos usuários de teste (01/12/2026)
 INSTRUCOES = [
     ("Como preencher", "titulo"),
-    ("1. Apague os exemplos e lance os seus ativos. Mantenha os nomes das abas e dos cabeçalhos.", None),
-    ("2. Aba Resumo: use de uma destas formas:\n"
-     "   a) Só o Resumo: a posição de hoje de cada ativo (quantidade, preço médio, data de entrada e tipo). "
-     "A análise começa na data de entrada.\n"
-     "   b) Resumo + Operações: no Resumo, a 1ª compra de cada ativo; na aba Operações, tudo o que veio depois. "
-     "O painel calcula a posição de hoje e mostra também vendas, ganho realizado e posições encerradas.", None),
-    ("3. Aba Operações: compras, vendas e eventos posteriores à data do Resumo. Na forma (a), serve para lançar "
-     "as próximas operações a partir da posição de hoje.", None),
-    ("4. Quantidades e preços sempre positivos, nas duas abas.", None),
-    ("5. Eventos (na aba Operações, sempre com data): Bonificação (ações recebidas; preço = custo atribuído ou 0), "
-     "Desdobramento (ações recebidas; preço em branco) e Grupamento (ações que deixaram de existir; "
-     "preço em branco).", None),
-    ("6. Ticker: B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL).", None),
-    ("7. Tipo Ativo: Ação, FII ou ETF. Preços em reais (B3) ou dólares (EUA). Datas em dd/mm/aaaa.", None),
-    ("8. Aba IR (opcional): o prejuízo a compensar em 31/12 de cada ano, da sua declaração (ficha Renda Variável: "
+    ("1. Apague os exemplos. Mantenha os nomes das abas e dos cabeçalhos.", None),
+    ("2. Aba Operações: cada compra, venda ou evento é uma linha (Ticker, Tipo, Quantidade, Preço, Data, Tipo "
+     "Ativo). Se você só sabe a posição de hoje, lance uma Compra com a quantidade, o preço médio e a data de "
+     "entrada: a análise começa nessa data.", None),
+    ("3. Quantidades e preços sempre positivos. Data do negócio (não a da liquidação), em dd/mm/aaaa.", None),
+    ("4. Eventos, sempre com data: Bonificação (ações recebidas; preço = custo atribuído informado pela empresa), "
+     "Desdobramento (ações recebidas; preço em branco) e Grupamento (ações que deixaram de existir; preço em "
+     "branco). Fração vendida em leilão: lance como Venda.", None),
+    ("5. Ticker: B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL). Recibo de "
+     "subscrição de FII (XPML13, HGCR14...) pode ser lançado com o código do fundo (XPML11).", None),
+    ("6. Tipo Ativo: Ação, FII ou ETF. Preços em reais (B3) ou dólares (EUA).", None),
+    ("7. Aba IR (opcional): o prejuízo a compensar em 31/12 de cada ano, da sua declaração (ficha Renda Variável: "
      "ações no mercado à vista, operações comuns; FIIs, linha DEZ). O painel usa o do ano anterior na apuração.", None),
     ("", None),
     ("A planilha enviada fica só na sua sessão do navegador: não é gravada no servidor.", "nota"),
 ]
-_ALTURAS = {3: 66, 4: 32, 6: 32, 9: 32}  # linhas com quebra de texto
+_ALTURAS = {3: 32, 5: 48, 6: 32, 8: 32}  # linhas com quebra de texto
 
 
 def _aba(ws, cabecalho, linhas, larguras, formatos):
@@ -76,17 +71,11 @@ def _aba(ws, cabecalho, linhas, larguras, formatos):
 
 def gerar(saida: Path = SAIDA) -> Path:
     wb = Workbook()
-    resumo = wb.active
-    resumo.title = "Resumo"
-    _aba(resumo, ["Ticker", "Quantidade", "Preço", "Data", "Tipo Ativo"], RESUMO,
-         [14, 12, 12, 12, 12], {"C": "#,##0.00", "D": "DD/MM/YYYY"})
-    ops = wb.create_sheet("Operações")
+    ops = wb.active
+    ops.title = "Operações"
     _aba(ops, ["Ticker", "Tipo", "Quantidade", "Preço", "Data", "Tipo Ativo"], OPERACOES,
          [14, 15, 12, 12, 12, 12], {"D": "#,##0.00", "E": "DD/MM/YYYY"})
 
-    tipo_ativo = DataValidation(type="list", formula1='"Ação,FII,ETF"', allow_blank=True)
-    resumo.add_data_validation(tipo_ativo)
-    tipo_ativo.add("E2:E1000")
     tipo_ativo_ops = DataValidation(type="list", formula1='"Ação,FII,ETF"', allow_blank=True)
     ops.add_data_validation(tipo_ativo_ops)
     tipo_ativo_ops.add("F2:F2000")
