@@ -39,9 +39,14 @@ INSTRUCOES = [
      "Ativo). Se você só sabe a posição de hoje, lance uma Compra com a quantidade, o preço médio e a data de "
      "entrada: a análise começa nessa data.", None),
     ("3. Quantidades e preços sempre positivos. Data do negócio (não a da liquidação), em dd/mm/aaaa.", None),
-    ("4. Eventos, sempre com data: Bonificação (ações recebidas; preço = custo atribuído informado pela empresa), "
-     "Desdobramento (ações recebidas; preço em branco) e Grupamento (ações que deixaram de existir; preço em "
-     "branco). Fração vendida em leilão: lance como Venda.", None),
+    ("4. Eventos, sempre com data e com a quantidade que mudou:\n"
+     "   • Desdobramento (ações recebidas) e Grupamento (ações que deixaram de existir): não preencha o preço. "
+     "O painel recalcula o preço médio sozinho, porque o custo total não muda.\n"
+     "   • Bonificação (ações recebidas): preencha o preço com o CUSTO ATRIBUÍDO por ação, que vale para o IR. "
+     "Onde achar: no fato relevante ou aviso aos acionistas da empresa sobre a bonificação (site de Relações com "
+     "Investidores ou rad.cvm.gov.br), procurando por \"custo atribuído\" ou \"custo unitário\". Em units, "
+     "multiplique pelo número de ações da unit (ex.: KLBN11 = 5 ações). Sem o valor, deixe 0 e corrija depois.\n"
+     "   • Fração vendida em leilão: lance como Venda, com o valor recebido.", None),
     ("5. Ticker: B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL). Recibo de "
      "subscrição de FII (XPML13, HGCR14...) pode ser lançado com o código do fundo (XPML11).", None),
     ("6. Tipo Ativo: Ação, FII ou ETF. Preços em reais (B3) ou dólares (EUA).", None),
@@ -50,7 +55,7 @@ INSTRUCOES = [
     ("", None),
     ("A planilha enviada fica só na sua sessão do navegador: não é gravada no servidor.", "nota"),
 ]
-_ALTURAS = {3: 32, 5: 48, 6: 32, 8: 32}  # linhas com quebra de texto
+_ALTURAS = {3: 32, 5: 116, 6: 32, 8: 32}  # linhas com quebra de texto
 
 
 def _aba(ws, cabecalho, linhas, larguras, formatos):
