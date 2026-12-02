@@ -2876,18 +2876,20 @@ def _renderizar_vendas_ir(dados: dict) -> None:
     # prejuízo a compensar da declaração: da aba IR da planilha, se houver (o usuário pode ajustar aqui)
     ano = hoje.year
     da_planilha = (st.session_state.get("prejuizos_planilha") or {}).get(ano - 1)
-    if da_planilha and st.session_state.get("ir_prejuizo_origem") != (ano - 1, da_planilha):
-        st.session_state["ir_prejuizo_acoes"] = da_planilha["acoes"]
-        st.session_state["ir_prejuizo_fii"] = da_planilha["fii"]
-        st.session_state["ir_prejuizo_origem"] = (ano - 1, da_planilha)
+    # o valor inicial vem da aba IR; a chave muda junto com ele, assim uma planilha nova sempre recarrega o
+    # campo (o Streamlit descarta o estado do campo quando a seção some, e um controle à parte ficava velho)
+    base_acoes = float(da_planilha["acoes"]) if da_planilha else 0.0
+    base_fii = float(da_planilha["fii"]) if da_planilha else 0.0
+    sufixo = f"{ano - 1}_{base_acoes:.2f}_{base_fii:.2f}"
     st.html(f"<div style='font-size:.9em;font-weight:700;color:#1e3a8a;margin-top:6px'>Prejuízo a compensar em "
             f"31/12/{ano - 1}, da sua declaração</div>")
     c1, c2, c3 = st.columns([1, 1, 2])
     with c1:
         prej_acoes = st.number_input("Ações: mercado à vista (operações comuns)", min_value=0.0, step=100.0, format="%.2f",
-                                     key="ir_prejuizo_acoes")
+                                     value=base_acoes, key=f"ir_prejuizo_acoes_{sufixo}")
     with c2:
-        prej_fii = st.number_input("FIIs", min_value=0.0, step=100.0, format="%.2f", key="ir_prejuizo_fii")
+        prej_fii = st.number_input("FIIs", min_value=0.0, step=100.0, format="%.2f", value=base_fii,
+                                   key=f"ir_prejuizo_fii_{sufixo}")
     with c3:
         if da_planilha:
             st.caption(f"✅ Lido da aba IR da sua planilha (ano {ano - 1}). Pode ajustar aqui; para guardar, "
