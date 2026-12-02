@@ -667,22 +667,24 @@ with tab_carteira:
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     with st.expander("Como preencher a planilha", expanded=st.session_state.get("planilha_bytes") is None):
         st.markdown(
-            "**Aba Resumo** — o ponto de partida de cada ativo: Ticker, Quantidade, Preço (médio), Data e Tipo Ativo. "
-            "Use de uma destas formas:\n"
-            "- **Só o Resumo:** a posição de hoje, com o preço médio e a data de entrada. A análise começa nessa data.\n"
-            "- **Resumo + Operações:** no Resumo, a **primeira compra**; na aba Operações, tudo o que veio depois. "
-            "O painel calcula a posição de hoje e mostra também vendas, ganho realizado e posições encerradas.\n\n"
-            "**Aba Operações** — compras, vendas e eventos depois da data do Resumo: Ticker, Tipo "
-            "(Compra/Venda), Quantidade, Preço, Data e Tipo Ativo. Eventos da empresa, sempre com data e com a "
-            "**diferença** de ações: Bonificação (ações recebidas; preço = custo atribuído ou 0), Desdobramento "
-            "(ações recebidas; preço em branco) e Grupamento (ações que deixaram de existir; preço em branco).\n\n"
+            "**Aba Operações** — cada compra, venda ou evento é uma linha: Ticker, Tipo, Quantidade, Preço, Data "
+            "e Tipo Ativo. Se você só sabe a posição de hoje, lance uma **Compra** com a quantidade, o preço médio "
+            "e a data de entrada: a análise começa nessa data.\n\n"
+            "Quantidades e preços sempre **positivos**. Use a **data do negócio** (não a da liquidação), em "
+            "dd/mm/aaaa.\n\n"
+            "**Eventos**, sempre com data e com a **diferença** de ações: Bonificação (ações recebidas; preço = "
+            "custo atribuído informado pela empresa), Desdobramento (ações recebidas; preço em branco) e "
+            "Grupamento (ações que deixaram de existir; preço em branco). Fração vendida em leilão: lance como "
+            "Venda.\n\n"
+            "**Ticker:** B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL). Recibo "
+            "de subscrição de FII (XPML13, HGCR14...) pode ir com o código do fundo (XPML11). "
+            "**Tipo Ativo:** Ação, FII ou ETF.\n\n"
             "**Aba IR** (opcional) — o prejuízo a compensar em 31/12 de cada ano, da sua declaração: Ano, Prejuízo "
             "ações e Prejuízo FIIs. Na ficha Renda Variável: ações no mercado à vista, operações comuns, valor de "
             "dezembro; FIIs, coluna Prejuízo a compensar na linha DEZ. O painel usa o do ano anterior na apuração "
             "da aba Proventos, vendas e IR.\n\n"
-            "Quantidades e preços sempre **positivos**. Datas em dd/mm/aaaa. "
-            "**Ticker:** B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL). "
-            "**Tipo Ativo:** Ação, FII ou ETF."
+            "Planilhas antigas, com a aba **Resumo**, continuam funcionando: cada linha do Resumo vale como a "
+            "primeira compra do ativo."
         )
 
     # A planilha fica guardada SÓ na sessão do navegador de quem a enviou
