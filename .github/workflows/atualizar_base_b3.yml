@@ -1,5 +1,5 @@
 # Atualiza a base de cotações mensais da B3 (dados/) com os meses fechados.
-# Roda às 9h (horário de Brasília) todos os dias do dia 2 ao dia 10 de cada mês, e também pelo botão "Run workflow" na aba Actions do GitHub. A
+# Roda às 9h37 e às 18h37 (horário de Brasília) todos os dias do dia 2 ao dia 10 de cada mês, e também pelo botão "Run workflow" na aba Actions do GitHub. A
 # primeira execução depois de a B3 publicar o arquivo do mês fechado acrescenta
 # o mês; as seguintes não encontram nada faltando e terminam sem gravar. Assim
 # não é preciso calendário de feriados para achar o "3º dia útil".
@@ -7,7 +7,9 @@ name: Atualizar cotações da B3
 
 on:
   schedule:
-    - cron: "0 12 2-10 * *"   # dias 2 a 10, 12h UTC = 9h em Brasília
+    # dias 2 a 10, às 9h37 e às 18h37 de Brasília (12h37 e 21h37 UTC). Minuto "quebrado" de propósito:
+    # na hora cheia o GitHub costuma atrasar ou pular agendamentos; a 2ª rodada cobre uma que falhar.
+    - cron: "37 12,21 2-10 * *"
   workflow_dispatch:
 
 permissions:
@@ -18,8 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - name: Instalar o pandas
