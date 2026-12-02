@@ -24,11 +24,19 @@ from .ganhos import Operacao, avaliar_operacoes
 _PADRAO_TICKER_B3 = re.compile(r"^[A-Z]{4}\d{1,2}$")
 
 
+_RECIBO_FII = re.compile(r"[A-Z]{4}1[2-5]")
+
+
 def normalizar_ticker(ticker_bruto: str) -> tuple[str, bool]:
     """Limpa espaços e, se o ticker parecer um código B3 (4 letras + 1-2
     dígitos) sem o sufixo '.SA', completa automaticamente — ex: 'POMO4' ->
     'POMO4.SA'. Devolve (ticker_normalizado, foi_corrigido)."""
     t = str(ticker_bruto).strip().upper()
+    # recibo/direito de subscrição de FII (XPML12, XPML13, XPML14, XPML15) vira o fundo (XPML11): as cotas
+    # compradas na oferta se convertem nele
+    base = t[:-3] if t.endswith(".SA") else t
+    if _RECIBO_FII.fullmatch(base):
+        return base[:4] + "11.SA", True
     if t.endswith(".SA") or "." in t or "-" in t:
         return t, False
     if _PADRAO_TICKER_B3.match(t):
