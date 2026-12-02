@@ -2745,37 +2745,61 @@ _NOME_CATEGORIA_INFORME = {"dividendos": "Dividendos", "jcp": "JCP líquido", "r
                            "restituicao": "Restituição de capital", "outro": "Outro evento"}
 
 
+def _ler_arquivos_informe(arquivos) -> dict:
+    """Lê os arquivos da B3 enviados (consolidados anuais e extratos de
+    proventos recebidos) e escolhe um por ano: o consolidado (ano inteiro)
+    tem preferência; entre extratos, o que vai mais longe."""
+    por_ano, erros = {}, []
+    for arq in arquivos:
+        problema = problema_no_formato(arq.getvalue(), arq.name)
+        if problema:
+            erros.append((arq.name, problema))
+            continue
+        try:
+            informe = ler_proventos_informe(pd.read_excel(arq, sheet_name=None))
+        except Exception as e:
+            erros.append((arq.name, f"não foi possível ler ({e})"))
+            continue
+        if informe is None or informe.empty:
+            erros.append((arq.name, "não tem a aba 'Proventos Recebidos' do consolidado anual nem do extrato de "
+                                    "proventos recebidos da B3"))
+            continue
+        periodo = periodo_do_informe(informe)
+        ano_arq = periodo[0] if periodo else ano_do_nome(arq.name)
+        if not ano_arq:
+            erros.append((arq.name, "não deu para saber o ano: mantenha o nome original do arquivo da B3"))
+            continue
+        atual = por_ano.get(ano_arq)
+        if atual is None or (atual[1] is not None and (periodo is None or periodo[2] > atual[1][2])):
+            por_ano[ano_arq] = (informe, periodo, arq.name)
+    return {"por_ano": por_ano, "erros": erros}
+
+
 def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilha: set[str], fiis: set[str],
                                     recebidos: pd.DataFrame | None = None) -> None:
     """Compara a tabela do ano com o arquivo da B3 enviado pelo usuário: o
     consolidado anual (ano fechado) ou o extrato de proventos recebidos (ano
     em andamento, comparado até a última data de pagamento do extrato)."""
     st.markdown("#### 🔎 Conferir com a B3")
-    st.caption("Baixe na Área do Investidor da B3, em Excel, e envie aqui. Ano fechado: Relatórios → Consolidado → "
-               "Anual. Ano em andamento: Extratos → Proventos recebidos, de 1º de janeiro até hoje. O painel compara "
-               "ativo por ativo e aponta onde está cada diferença. O arquivo fica só nesta sessão do navegador; nada "
-               "é gravado no servidor.")
-    arquivo = st.file_uploader("Consolidado anual ou extrato de proventos recebidos da B3 (.xlsx)", key="ir_informe")
-    if arquivo is None:
+    st.caption("Baixe na Área do Investidor da B3, em Excel, e envie aqui; pode mandar todos os anos de uma vez e "
+               "trocar o ano acima. Ano fechado: Relatórios → Consolidado → Anual. Ano em andamento: Extratos → "
+               "Proventos recebidos, de 1º de janeiro até hoje. O painel compara ativo por ativo e aponta onde está "
+               "cada diferença. Os arquivos ficam só nesta sessão do navegador; nada é gravado no servidor.")
+    arquivos = st.file_uploader("Consolidados anuais e extrato de proventos recebidos da B3 (.xlsx) — pode enviar "
+                                "vários de uma vez", key="ir_informe", accept_multiple_files=True)
+    if not arquivos:
         return
-    problema = problema_no_formato(arquivo.getvalue(), arquivo.name)
-    if problema:
-        st.error(problema)
+    lidos = _ler_arquivos_informe(arquivos)
+    for nome, msg in lidos["erros"]:
+        st.error(f"{nome}: {msg}")
+    if not lidos["por_ano"]:
         return
-    try:
-        informe = ler_proventos_informe(pd.read_excel(arquivo, sheet_name=None))
-    except Exception as e:
-        st.error(f"Não foi possível ler o arquivo ({e}).")
+    anos_txt = ", ".join(str(a) for a in sorted(lidos["por_ano"]))
+    if ano not in lidos["por_ano"]:
+        st.info(f"Arquivos enviados: {anos_txt}. Nenhum é de {ano}: escolha um desses anos acima ou envie o de {ano}.")
         return
-    if informe is None or informe.empty:
-        st.warning("O arquivo não tem a aba 'Proventos Recebidos' do consolidado anual nem do extrato de "
-                   "proventos recebidos da B3.")
-        return
-    periodo = periodo_do_informe(informe)
-    ano_arq = periodo[0] if periodo else ano_do_nome(arquivo.name)
-    if ano_arq and ano_arq != ano:
-        st.warning(f"O arquivo é de {ano_arq} e a tabela acima é de {ano}: escolha o mesmo ano.")
-        return
+    informe, periodo, nome_arq = lidos["por_ano"][ano]
+    st.caption(f"Arquivos enviados: {anos_txt}. Conferindo {ano} com {nome_arq}.")
     if periodo:
         _, ini, fim = periodo
         st.caption(f"Extrato de proventos recebidos: pagamentos de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}. O painel entra "
