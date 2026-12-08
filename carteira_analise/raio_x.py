@@ -261,3 +261,62 @@ def tendencia_do_ativo(precos: pd.Series | None) -> dict | None:
         return {**t, "sentido": "baixa"}
     t = tendencia_retomada(precos)
     return {**t, "sentido": "alta"} if t else None
+
+
+# ---------------------------------------------------------------------------
+# FIIs: o rendimento é recorrente, cresce acima da inflação e compensa frente
+# ao Tesouro IPCA+? (leituras simples, sem mudar o teste de "preço atrativo")
+# ---------------------------------------------------------------------------
+PAGA_ACIMA_DO_GERADO = 0.15   # paga 15% ou mais acima do FFO: atenção
+PREMIO_CAP_RATE_BOM = 0.01    # renda dos imóveis ao menos 1 p.p. acima do juro real do Tesouro IPCA+
+
+
+def paga_x_gera(dy: float | None, ffo_yield: float | None) -> str | None:
+    """Compara o rendimento pago (DY 12 meses) com o resultado recorrente
+    (FFO yield): "ruim" se paga 15% ou mais acima do que gera; "bom" se paga
+    até o que gera; None no meio ou sem dados."""
+    if not dy or not ffo_yield or dy <= 0 or ffo_yield <= 0:
+        return None
+    if dy >= (1 + PAGA_ACIMA_DO_GERADO) * ffo_yield:
+        return "ruim"
+    return "bom" if dy <= ffo_yield else None
+
+
+def rendimento_real_anual(dividendos: pd.Series | None, ipca_mensal: pd.Series | None, hoje=None,
+                          anos: int = 3) -> float | None:
+    """Crescimento anual do rendimento por cota acima da inflação: soma dos
+    últimos 12 meses contra a soma dos 12 meses de ``anos`` atrás, descontado
+    o IPCA do período. None sem histórico ou sem IPCA."""
+    if dividendos is None or ipca_mensal is None or len(dividendos) == 0 or len(ipca_mensal) == 0:
+        return None
+    d = pd.Series(dividendos, dtype=float).copy()
+    d.index = pd.DatetimeIndex(d.index).tz_localize(None) if pd.DatetimeIndex(d.index).tz is not None \
+        else pd.DatetimeIndex(d.index)
+    fim = pd.Timestamp(hoje or pd.Timestamp.today()).normalize()
+    agora = float(d[(d.index > fim - pd.DateOffset(years=1)) & (d.index <= fim)].sum())
+    ini_ant = fim - pd.DateOffset(years=anos + 1)
+    antes = float(d[(d.index > ini_ant) & (d.index <= fim - pd.DateOffset(years=anos))].sum())
+    if agora <= 0 or antes <= 0 or d.index.min() > ini_ant + pd.DateOffset(months=1):
+        return None
+    ipca = pd.Series(ipca_mensal, dtype=float)
+    ipca.index = pd.DatetimeIndex(ipca.index)
+    janela = ipca[(ipca.index > fim - pd.DateOffset(years=anos, months=1)) & (ipca.index <= fim)]
+    if len(janela) < 12 * anos - 2:
+        return None
+    inflacao = float((1 + janela.tail(12 * anos)).prod())
+    return ((agora / antes) / inflacao) ** (1 / anos) - 1
+
+
+def sinal_rendimento_real(r: float | None) -> str | None:
+    if r is None:
+        return None
+    return "bom" if r >= 0 else ("ruim" if r <= -0.01 else None)
+
+
+def sinal_cap_rate(cap_rate: float | None, juro_real: float | None) -> str | None:
+    """Renda dos imóveis (cap rate) frente ao juro real do Tesouro IPCA+."""
+    if not cap_rate or juro_real is None:
+        return None
+    if cap_rate >= juro_real + PREMIO_CAP_RATE_BOM:
+        return "bom"
+    return "ruim" if cap_rate < juro_real else None

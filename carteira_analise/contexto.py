@@ -28,6 +28,7 @@ from .oportunidades import (
     PVP_DESCONTO,
     avaliar_fii_mes_a_mes,
 )
+from .raio_x import paga_x_gera, rendimento_real_anual, sinal_cap_rate, sinal_rendimento_real
 from .regra_posicao import CONFIG_REGRA_PADRAO
 
 # Escala da régua: trecho de queda | fora das faixas | realização, nas
@@ -316,6 +317,42 @@ def _vacancia(fund: dict) -> list[dict]:
     return [_ind(nome, _pct(vac), "moderada", NEUTRO)]
 
 
+def _nivel(sinal):
+    return {"bom": BOM, "ruim": ATENCAO}.get(sinal, NEUTRO)
+
+
+def indicadores_fii_extras(fund: dict | None, dy: float | None, dividendos: pd.Series | None = None,
+                           ipca_mensal: pd.Series | None = None, juro_real: float | None = None,
+                           hoje=None) -> list[dict]:
+    """Os três sinais de qualidade da renda de um FII, iguais aos do Raio-X:
+    paga × gera (rendimento pago contra o FFO), rendimento acima da inflação
+    (3 anos, por cota) e, só para tijolo, renda dos imóveis ÷ preço (cap
+    rate) contra o juro real do Tesouro IPCA+. Item sem dado não aparece."""
+    fund = fund or {}
+    itens = []
+    ffo = _num(fund.get("ffo_yield"))
+    if dy and ffo and dy > 0 and ffo > 0:
+        s = paga_x_gera(dy, ffo)
+        leitura = {"ruim": "paga mais do que gera", "bom": "paga o que gera"}.get(s, "paga um pouco acima do que gera")
+        itens.append(_ind("Paga × gera", f"{_pct(dy)} · {_pct(ffo)}", leitura, _nivel(s)))
+    r = None
+    if dividendos is not None and ipca_mensal is not None:
+        try:
+            r = rendimento_real_anual(dividendos, ipca_mensal, hoje)
+        except Exception:
+            r = None
+    if r is not None:
+        s = sinal_rendimento_real(r)
+        leitura = {"bom": "ganhou da inflação em 3 anos", "ruim": "perdeu da inflação em 3 anos"}.get(
+            s, "empatou com a inflação em 3 anos")
+        itens.append(_ind("Rendimento acima da inflação", _pct(r).replace("-", "−") + " ao ano", leitura, _nivel(s)))
+    cap = _num(fund.get("cap_rate"))
+    if eh_fii_de_tijolo(fund) and cap and juro_real is not None:
+        itens.append(_ind("Renda dos imóveis ÷ preço", _pct(cap),
+                          f"Tesouro IPCA+ paga {_pct(juro_real)} + inflação", _nivel(sinal_cap_rate(cap, juro_real))))
+    return itens
+
+
 def indicadores_contexto(tipo: str | None, tec, fund: dict | None, div,
                          preco_atrativo: dict | None = None, cdi_liquido_aa: float | None = None) -> list[dict]:
     """Os indicadores do bloco "Contexto do ativo", por tipo.
@@ -387,7 +424,8 @@ def indicadores_contexto(tipo: str | None, tec, fund: dict | None, div,
 
 def contexto_do_ativo(resultado, precos: pd.Series | None = None,
                       dividendos_fii: pd.Series | None = None, cdi_liquido_aa: float | None = None,
-                      valor_patrimonial: pd.Series | None = None) -> dict | None:
+                      valor_patrimonial: pd.Series | None = None, ipca_mensal: pd.Series | None = None,
+                      juro_real: float | None = None) -> dict | None:
     """Junta, a partir do resultado de ``analisar_ativo``, o que o card
     mostra: leitura combinada, indicadores, detalhes da pontuação e, para
     FIIs, o preço atrativo de hoje (com os rendimentos de ``dividendos_fii``)."""
@@ -404,10 +442,16 @@ def contexto_do_ativo(resultado, precos: pd.Series | None = None,
                 pa = preco_atrativo_hoje(serie_precos, dividendos_fii, valor_patrimonial, pvp_atual)
             except Exception:
                 pa = None
+    indicadores = indicadores_contexto(tipo, tec, getattr(resultado, "fund", None),
+                                       getattr(resultado, "div", None), pa, cdi_liquido_aa)
+    if tipo == "fii":
+        div = getattr(resultado, "div", None)
+        dy = pa["yield"] if pa else (_num(getattr(div, "dy_12m_real", None)) if div else None)
+        indicadores += indicadores_fii_extras(getattr(resultado, "fund", None), dy, dividendos_fii,
+                                              ipca_mensal, juro_real)
     return {
         "leitura": getattr(resultado, "leitura_combinada_texto", None),
-        "indicadores": indicadores_contexto(tipo, tec, getattr(resultado, "fund", None),
-                                            getattr(resultado, "div", None), pa, cdi_liquido_aa),
+        "indicadores": indicadores,
         "detalhes_timing": list(getattr(resultado, "detalhes_timing", []) or []),
         "detalhes_renda": list(getattr(resultado, "detalhes_renda", []) or []),
         "preco_atrativo": pa,
