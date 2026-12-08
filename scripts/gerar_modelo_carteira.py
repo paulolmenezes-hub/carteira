@@ -40,8 +40,8 @@ INSTRUCOES = [
      "entrada: a análise começa nessa data.", None),
     ("3. Quantidades e preços sempre positivos. Data do negócio (não a da liquidação), em dd/mm/aaaa.", None),
     ("4. Eventos, sempre com data e com a quantidade que mudou:\n"
-     "   • Desdobramento (ações recebidas) e Grupamento (ações que deixaram de existir): não preencha o preço. "
-     "O painel recalcula o preço médio sozinho, porque o custo total não muda.\n"
+     "   • Desdobramento (ações recebidas) e Grupamento (ações que deixaram de existir): deixe o preço em branco. "
+     "O painel calcula o novo preço médio sozinho (custo total ÷ nova quantidade), porque o custo total não muda.\n"
      "   • Bonificação (ações recebidas): preencha o preço com o CUSTO ATRIBUÍDO por ação, que vale para o IR. "
      "Onde achar: no fato relevante ou aviso aos acionistas da empresa sobre a bonificação (site de Relações com "
      "Investidores ou rad.cvm.gov.br), procurando por \"custo atribuído\" ou \"custo unitário\". Em units, "
