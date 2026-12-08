@@ -53,7 +53,8 @@ from carteira_analise.fundamentalistas import classificar_fii, motivo_classifica
 from carteira_analise.oportunidades import BAZIN_YIELD, preco_teto_bazin
 from carteira_analise.posicoes import fundamentos_de_resultado
 from carteira_analise.tabela_indicadores import montar_tabelas
-from carteira_analise.raio_x import (pares_fii, posicao_entre_pares, proventos_por_ano, proximo_provento, risco_12m, tendencia_do_ativo,
+from carteira_analise.raio_x import (paga_x_gera, rendimento_real_anual, sinal_cap_rate, sinal_rendimento_real,
+                                     pares_fii, posicao_entre_pares, proventos_por_ano, proximo_provento, risco_12m, tendencia_do_ativo,
                                      selecionar_pares, sinal, sinal_pl, LIMIARES_FII)
 from carteira_analise.relatorio_pdf import gerar_relatorio
 from carteira_analise.informe_b3 import (ano_do_nome, conciliar, ler_proventos_informe, periodo_do_informe,
@@ -673,8 +674,9 @@ with tab_carteira:
             "Quantidades e preços sempre **positivos**. Use a **data do negócio** (não a da liquidação), em "
             "dd/mm/aaaa.\n\n"
             "**Eventos**, sempre com data e com a **quantidade que mudou**:\n"
-            "- **Desdobramento** (ações recebidas) e **Grupamento** (ações que deixaram de existir): **não preencha "
-            "o preço** — o painel recalcula o preço médio, porque o custo total não muda.\n"
+            "- **Desdobramento** (ações recebidas) e **Grupamento** (ações que deixaram de existir): **deixe o preço "
+            "em branco** — o painel calcula o novo preço médio sozinho (custo total ÷ nova quantidade), porque o "
+            "custo total não muda.\n"
             "- **Bonificação** (ações recebidas): preencha o preço com o **custo atribuído** por ação, que vale para "
             "o IR. Onde achar: no fato relevante ou aviso aos acionistas da empresa sobre a bonificação (site de "
             "Relações com Investidores ou rad.cvm.gov.br), procurando por \"custo atribuído\" ou \"custo "
@@ -868,7 +870,7 @@ def _html_tabela(colunas: list, linhas: list, moeda: str) -> str:
 # ---------------------------------------------------------------------------
 
 _COR_TRECHO = {"queda": "#f0a93b", "fora": "#2bb3a3", "realizacao": "#7b8fff"}
-_COR_NIVEL = {BOM: "#2bb3a3", ATENCAO: "#f0a93b"}
+_COR_NIVEL = {BOM: "#1d4ed8", ATENCAO: "#b91c1c"}  # azul = bom, vermelho = atenção (como no Raio-X)
 _ROTULO_FAIXA = {"queda": "queda", "fora": "fora das faixas", "realizacao": "realização de lucro"}
 FRASE_EVIDENCIA_TECNICA = ("considera só fundamentos e renda. Os sinais técnicos não mostraram vantagem no "
                            "backtest e ficam na pontuação completa. Use como contexto, não como sinal.")
@@ -1029,7 +1031,7 @@ def _html_preco_atrativo(ctx: dict) -> str:
     pvp, pvp_m, estavel = pa.get("pvp"), pa.get("pvp_medio_24m"), pa.get("estavel")
 
     def caixa(rotulo, valor, ok):
-        cor = {True: "#0f7f73", False: "#b45309", None: "#475569"}[ok]
+        cor = {True: "#1d4ed8", False: "#b91c1c", None: "#475569"}[ok]
         return ("<div style='border:1px solid #e5e7eb;border-radius:8px;padding:5px 7px;line-height:1.3'>"
                 f"<div style='font-size:.68em;color:#6b7280'>{rotulo}</div>"
                 f"<div style='font-size:.76em;font-weight:700;color:{cor}'>{valor}</div></div>")
@@ -1067,11 +1069,18 @@ def _html_preco_atrativo(ctx: dict) -> str:
     else:
         texto = (f"Nos últimos 2 anos o fundo rendeu, em média, {m}. Para estar barato em relação a ele mesmo, "
                  f"precisaria render pelo menos <b>{lim}</b>.")
+    # os sinais de qualidade da renda (Paga × gera, inflação) não mudam a regra testada: só avisam
+    alertas = [{"Paga × gera": "paga mais do que gera",
+                "Rendimento acima da inflação": "rendimento perdendo da inflação"}[i["nome"]]
+               for i in ctx.get("indicadores") or []
+               if i["nome"] in ("Paga × gera", "Rendimento acima da inflação") and i["nivel"] == "atencao"]
+    alerta = (f"<div style='font-size:.8em;font-weight:600;color:#b91c1c;margin-top:4px'>Atenção: "
+              f"{' e '.join(alertas)}.</div>" if alertas and nivel in ("forte", "sim") else "")
     return ("<div style='border-top:1px solid #e5e7eb;padding-top:10px'>"
             "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'>"
             "<span style='font-weight:700;color:#0f5f56'>O preço está atrativo?</span>"
             f"<span style='font-size:.78em;font-weight:700;padding:3px 10px;border-radius:999px;{estilo}'>{etiqueta}</span></div>"
-            f"{caixas}<div style='font-size:.86em;line-height:1.45;margin-top:8px'>{texto}</div>"
+            f"{caixas}<div style='font-size:.86em;line-height:1.45;margin-top:8px'>{texto}</div>{alerta}"
             f"<div style='font-size:.76em;color:#4b5563;margin-top:6px;line-height:1.4'><b>Evidência:</b> "
             f"{_evidencia_preco(nivel, papel, pa)}</div>{nota_fonte}</div>")
 
@@ -1117,7 +1126,7 @@ def _html_regularidade(reg: dict | None) -> str:
                f"{linha_mediana}{barras}</div>")
 
     def caixa(rotulo, valor, ok):
-        cor = "#0f7f73" if ok else "#b45309"
+        cor = "#1d4ed8" if ok else "#b91c1c"
         return ("<div style='border:1px solid #e5e7eb;border-radius:8px;padding:5px 7px;line-height:1.3'>"
                 f"<div style='font-size:.68em;color:#6b7280'>{rotulo}</div>"
                 f"<div style='font-size:.76em;font-weight:700;color:{cor}'>{valor}</div></div>")
@@ -1365,7 +1374,18 @@ def _contexto_para(ticker: str, resultado, dividendos_yahoo=None):
             vp, _ = ajustar_por_desdobramentos(vp, eventos)
     else:
         vp = None
-    ctx = contexto_do_ativo(resultado, precos, divs, cdi_liquido_aa=_cdi_liquido_atual(), valor_patrimonial=vp)
+    ipca = juro_real = None
+    if getattr(resultado, "tipo", None) == "fii":
+        try:
+            ipca = _ipca_mensal_em_cache()
+        except Exception:
+            ipca = None
+        try:
+            juro_real = _juro_real_tesouro_hoje()
+        except Exception:
+            juro_real = None
+    ctx = contexto_do_ativo(resultado, precos, divs, cdi_liquido_aa=_cdi_liquido_atual(), valor_patrimonial=vp,
+                            ipca_mensal=ipca, juro_real=juro_real)
     if ctx is not None:
         ctx["regularidade"] = getattr(resultado, "regularidade", None)
         if getattr(resultado, "tipo", None) == "acao":
@@ -3259,6 +3279,22 @@ with tab_metas:
 # ABA 3 — Raio-X do ativo
 # =============================================================================
 @st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _ipca_mensal_em_cache():
+    """IPCA mensal dos últimos 6 anos (Banco Central), para o rendimento real dos FIIs."""
+    from carteira_analise.fontes.bcb import buscar_ipca_mensal
+    hoje = pd.Timestamp.today().normalize()
+    return buscar_ipca_mensal(hoje - pd.DateOffset(years=6), hoje)
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _juro_real_tesouro_hoje():
+    """Juro real de referência do Tesouro IPCA+ (5 a 15 anos), o último dia disponível."""
+    from carteira_analise.fontes.tesouro import baixar_juro_real_tesouro_ipca
+    serie = baixar_juro_real_tesouro_ipca()
+    return float(serie.dropna().iloc[-1]) if serie is not None and len(serie.dropna()) else None
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
 def _todos_fiis_em_cache():
     from carteira_analise.fontes.fundamentus import buscar_todos_fiis_fundamentus
     return buscar_todos_fiis_fundamentus()
@@ -3544,9 +3580,33 @@ def _renderizar_raio_x(ticker: str, tipo: str, resultado, ctx: dict | None, divi
         except Exception:
             pass
         pa = ctx.get("preco_atrativo") or {}
-        grupos.append(("Preço", [("P/VP", _num_txt(col("P/VP"), 2), "", sinal("pvp", col("P/VP"), LIMIARES_FII)),
+        tijolo = bool(ff and (ff.qtd_imoveis or 0) > 0)
+        # o rendimento é recorrente? cresce acima da inflação? os imóveis rendem mais que o Tesouro IPCA+?
+        dy_12 = col("DY 12m (%)") / 100 if col("DY 12m (%)") is not None else None
+        ffo = getattr(ff, "ffo_yield", None)
+        sinal_pg = paga_x_gera(dy_12, ffo)
+        try:
+            r_real = rendimento_real_anual(dividendos, _ipca_mensal_em_cache(), hoje)
+        except Exception:
+            r_real = None
+        sinal_real = sinal_rendimento_real(r_real)
+        try:
+            juro_real = _juro_real_tesouro_hoje() if tijolo else None
+        except Exception:
+            juro_real = None
+        alertas = []
+        if sinal_pg == "ruim":
+            alertas.append("paga mais do que gera")
+        if sinal_real == "ruim":
+            alertas.append("rendimento perdendo da inflação")
+        nota_pa = (f"<span style='color:{_COR_SINAL['ruim']}'>atenção: {' e '.join(alertas)}</span>"
+                   if alertas and pa.get("nivel") in ("forte", "sim") else "")
+        pvp_v = col("P/VP")
+        grupos.append(("Preço", [("P/VP", _num_txt(pvp_v, 2),
+                                  "o patrimônio pode estar desatualizado" if pvp_v is not None and pvp_v < 1 else "",
+                                  sinal("pvp", pvp_v, LIMIARES_FII)),
                                  ("P/VP médio 24 meses", _num_txt(col("P/VP médio 24m"), 2), ""),
-                                 ("Preço atrativo?", txt(col("Preço atrativo?")), "",
+                                 ("Preço atrativo?", txt(col("Preço atrativo?")), nota_pa,
                                   {"forte": "bom", "sim": "bom", "nao": "ruim"}.get(pa.get("nivel")))]))
         grupos.append(("O fundo", [
             ("Tipo", ("Tijolo" if (ff.qtd_imoveis or 0) > 0 else "Papel (recebíveis)") if ff else "—", ""),
@@ -3556,11 +3616,21 @@ def _renderizar_raio_x(ticker: str, tipo: str, resultado, ctx: dict | None, divi
             ("Imóveis", str(ff.qtd_imoveis) if ff and ff.qtd_imoveis else "—", ""),
             ("Vacância média", _pct_txt(getattr(ff, "vacancia_media", None)), "",
              sinal("vacancia_media", getattr(ff, "vacancia_media", None), LIMIARES_FII)),
-            ("Cap rate", _pct_txt(getattr(ff, "cap_rate", None)), "")]))
+            ("Renda dos imóveis ÷ preço",
+             _pct_txt(getattr(ff, "cap_rate", None)) if tijolo else "—",
+             ("cap rate" + (f" · Tesouro IPCA+ paga {_pct_txt(juro_real)} + inflação" if juro_real is not None else ""))
+             if tijolo else "só para fundos de imóveis",
+             sinal_cap_rate(getattr(ff, "cap_rate", None), juro_real) if tijolo else None)]))
         nome_g, itens_g = proventos_g
-        grupos.append((nome_g, [itens_g[0], ("Yield × média 24 meses",
-                                             f"{_pct_txt(pa.get('yield'))} · {_pct_txt(pa.get('yield_medio_24m'))}", ""),
-                                itens_g[1]]))
+        grupos.append((nome_g, [
+            itens_g[0],
+            ("Paga × gera", f"{_pct_txt(dy_12)} · {_pct_txt(ffo)}" if dy_12 and ffo else "—",
+             "rendimento pago × resultado recorrente (FFO)"
+             + (": pode estar usando venda de imóvel ou reserva" if sinal_pg == "ruim" else ""), sinal_pg),
+            ("Rendimento acima da inflação", _pct_txt(r_real, 1, True) if r_real is not None else "—",
+             "ao ano, em 3 anos, por cota, já descontado o IPCA", sinal_real),
+            ("Yield × média 24 meses", f"{_pct_txt(pa.get('yield'))} · {_pct_txt(pa.get('yield_medio_24m'))}", ""),
+            itens_g[1]]))
     elif b3 and tipo == "acao":
         grupos.append(("Preço", [("P/L", _num_txt(col("P/L")), txt(col("P/L × referência")) if col("P/L × referência") else "",
                                   sinal_pl(col("P/L"), col("P/L × referência"))),
@@ -4353,9 +4423,18 @@ with tab_guia:
             "se aplica a FIIs 'de tijolo' (que têm imóveis físicos) — FIIs 'de papel' "
             "(que investem em CRIs/recebíveis) não têm esse conceito, e o painel não "
             "pontua vacância pra eles.\n\n"
-            "**Cap Rate** — retorno anual gerado pelos aluguéis em relação ao valor dos "
+            "**Cap Rate (Renda dos imóveis ÷ preço)** — retorno anual gerado pelos aluguéis em relação ao valor dos "
             "imóveis do fundo. Mais alto costuma ser melhor. Limiar: > 8% atrativo, < 5% "
-            "baixo. Mesma exceção de FIIs de papel do item anterior."
+            "baixo. Mesma exceção de FIIs de papel do item anterior. No Raio-X e no card, é comparado "
+            "ao juro real do Tesouro IPCA+: azul se render pelo menos 1 ponto acima dele, vermelho se "
+            "render menos — o imóvel corre mais risco que o título público.\n\n"
+            "**Paga × gera** — compara o rendimento pago (yield) com o resultado recorrente do fundo "
+            "(FFO). Se paga 15% ou mais acima do que gera, fica em vermelho: pode estar usando venda de "
+            "imóvel ou reserva, e esse rendimento tende a cair.\n\n"
+            "**Rendimento acima da inflação** — quanto o rendimento por cota cresceu ao ano nos últimos "
+            "3 anos, já descontado o IPCA. Negativo (vermelho) quer dizer que a renda perdeu poder de "
+            "compra. Esses dois sinais não mudam o 'Preço atrativo?' (regra testada no backtest); "
+            "quando ele diz Sim, aparece só um aviso de atenção."
         )
 
     with st.expander("💰 Qualidade da renda (dividendos/rendimentos) — todos os tipos"):
