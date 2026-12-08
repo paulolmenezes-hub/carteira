@@ -321,3 +321,20 @@ def test_motivo_sem_historico_aponta_a_causa():
     m = motivo_sem_historico(longo, d2)
     assert "Faltam rendimentos em 2 dos últimos 36 meses (03/2024, 05/2024)" in m
     assert motivo_sem_historico(longo, pd.Series(dtype=float)).startswith("Sem rendimentos")
+
+
+def test_card_fii_mostra_paga_x_gera_inflacao_e_cap_rate():
+    from carteira_analise.contexto import indicadores_fii_extras
+    datas = pd.date_range("2022-01-31", "2026-11-30", freq="ME")
+    divs = pd.Series(1.0, index=datas)
+    ipca = pd.Series(0.004, index=datas)
+    fund = {"ffo_yield": 0.07, "cap_rate": 0.065, "segmento": "Logística", "qtd_imoveis": 5}
+    itens = {i["nome"]: i for i in indicadores_fii_extras(fund, 0.09, divs, ipca, 0.072,
+                                                          pd.Timestamp("2026-12-08"))}
+    assert itens["Paga × gera"]["nivel"] == "atencao"
+    assert itens["Rendimento acima da inflação"]["nivel"] == "atencao"  # renda parada, IPCA ~5% a.a.
+    assert itens["Renda dos imóveis ÷ preço"]["nivel"] == "atencao"
+    # papel: sem cap rate; sem dados: nada aparece
+    papel = indicadores_fii_extras({"ffo_yield": 0.10, "segmento": "Títulos e Val. Mob."}, 0.095, None, None, 0.072)
+    assert [i["nome"] for i in papel] == ["Paga × gera"] and papel[0]["nivel"] == "bom"
+    assert indicadores_fii_extras({}, None) == []

@@ -120,3 +120,20 @@ def test_tendencia_retomada():
     assert t is not None and t["distancia"] > 0
     assert (t["pregoes_acima"] >= 20 and t["acima_desde"] is not None) or t["cruzamento"] is not None
     assert tendencia_rompida(s.iloc[:360]) is None  # já voltou para cima da média
+
+
+def test_fii_paga_gera_inflacao_e_cap_rate():
+    import pandas as pd
+    from carteira_analise.raio_x import paga_x_gera, rendimento_real_anual, sinal_cap_rate, sinal_rendimento_real
+    assert paga_x_gera(0.12, 0.10) == "ruim" and paga_x_gera(0.09, 0.10) == "bom" and paga_x_gera(0.105, 0.10) is None
+    assert paga_x_gera(0.1, None) is None
+    meses = pd.date_range("2022-01-15", "2026-11-15", freq="MS") + pd.Timedelta(days=14)
+    div = pd.Series([1.0 if m.year <= 2023 else 1.2 for m in meses], index=meses)
+    ipca = pd.Series(0.004, index=pd.date_range("2021-01-01", "2026-11-01", freq="MS"))
+    r = rendimento_real_anual(div, ipca, hoje="2026-11-30")
+    esperado = ((1.2 / 1.0) / (1.004 ** 36)) ** (1 / 3) - 1
+    assert abs(r - esperado) < 1e-9 and sinal_rendimento_real(r) == "bom"
+    assert rendimento_real_anual(div.tail(20), ipca, hoje="2026-11-30") is None  # histórico curto
+    assert sinal_rendimento_real(-0.03) == "ruim" and sinal_rendimento_real(-0.005) is None
+    assert sinal_cap_rate(0.09, 0.07) == "bom" and sinal_cap_rate(0.065, 0.07) == "ruim"
+    assert sinal_cap_rate(0.075, 0.07) is None and sinal_cap_rate(None, 0.07) is None
