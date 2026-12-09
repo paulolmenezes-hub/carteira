@@ -2075,7 +2075,9 @@ with tab_carteira:
             for i, ticker in enumerate(tickers_encontrados):
                 chute = _tipo_provavel(ticker, tipos_planilha)
                 # a chave muda com o tipo da planilha: planilha corrigida não fica presa à escolha anterior
-                chave = f"tipo_{ticker}_{tipos_planilha.get(ticker, 'auto')}"
+                # e com o palpite: palpite melhorado (ex.: unit ou ETF que antes saía como FII) não fica preso à
+                # escolha guardada na sessão
+                chave = f"tipo_{ticker}_{tipos_planilha.get(ticker) or 'auto-' + chute}"
                 with colunas[i % 6]:
                     escolha = st.selectbox(
                         ticker if ticker in tipos_planilha or not tipos_planilha else f"{ticker} ⚠️",
