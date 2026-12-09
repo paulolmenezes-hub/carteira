@@ -3009,8 +3009,17 @@ def _renderizar_vendas_ir(dados: dict) -> None:
                 else:
                     txt = f"<span style='color:{_COR_SINAL['bom']}'>acima, ganho compensado com prejuízo</span>"
             elif r["acima"]:
-                txt = (f"<b style='color:{_COR_SINAL['ruim']}'>acima do limite</b>"
-                       "<div style='font-size:.72em;color:#6b7280'>ganho tributável, salvo prejuízo a compensar</div>")
+                # mês fora da apuração do ano: olha o resultado das vendas de ações e ETFs do próprio mês
+                parte = resultados[(resultados["mes"] == r["mes"]) & resultados["grupo"].isin(["acao", "etf"])]
+                ganho = float(parte["resultado"].sum()) if len(parte) else None
+                if ganho is not None and ganho <= 0:
+                    txt = (f"<span style='color:{_COR_SINAL['bom']}'>acima, mas sem ganho no mês</span>"
+                           f"<div style='font-size:.72em;color:#6b7280'>resultado {fv(ganho)}: sem IR</div>")
+                else:
+                    txt = (f"<b style='color:{_COR_SINAL['ruim']}'>acima do limite"
+                           + (f": ganho de {fv(ganho)}" if ganho else "") + "</b>"
+                           "<div style='font-size:.72em;color:#6b7280'>tributável, salvo prejuízo a compensar "
+                           "(confira na declaração daquele ano)</div>")
             else:
                 txt = f"<span style='color:{_COR_SINAL['bom']}'>dentro do limite</span>"
             if r["mesmo_dia"]:
