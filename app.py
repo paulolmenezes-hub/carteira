@@ -57,6 +57,8 @@ from carteira_analise.raio_x import (paga_x_gera, rendimento_real_anual, sinal_c
                                      pares_fii, posicao_entre_pares, proventos_por_ano, proximo_provento, risco_12m, tendencia_do_ativo,
                                      selecionar_pares, sinal, sinal_pl, LIMIARES_FII)
 from carteira_analise.relatorio_pdf import gerar_relatorio
+from carteira_analise.extratos_b3 import (juntar_com_planilha, nome_do_tipo, operacoes_dos_extratos,
+                                          operacoes_para_analise, posicoes_negativas)
 from carteira_analise.informe_b3 import (ano_do_nome, conciliar, conferir_posicao, ler_posicao_consolidado,
                                          ler_proventos_informe, periodo_do_informe, resumo_conciliacao)
 from carteira_analise.metas import (CLASSES as CLASSES_META, METAS_PADRAO, TOLERANCIA_PP, classe_do_ativo, comparar,
@@ -658,6 +660,102 @@ tab_carteira, tab_visao, tab_dashboard, tab_ativo, tab_metas, tab_ir, tab_guia =
     "🧾 Proventos, vendas e IR", "📖 Guia de Indicadores",
 ])
 
+
+def _juntar_arquivos_b3(arquivos, df_operacoes, df_resumo) -> dict | None:
+    """Lê os arquivos da B3 enviados na aba Carteira e junta com a planilha
+    (``extratos_b3``). None se nenhum for extrato de negociação ou de
+    movimentação."""
+    abas_lidas, erros = [], []
+    for arq in arquivos:
+        problema = problema_no_formato(arq.getvalue(), arq.name)
+        if problema:
+            erros.append(f"{arq.name}: {problema}")
+            continue
+        try:
+            abas_lidas.append(pd.read_excel(io.BytesIO(arq.getvalue()), sheet_name=None))
+        except Exception as e:
+            erros.append(f"{arq.name}: não foi possível ler ({e})")
+    for e in erros:
+        st.error(e)
+    ex = operacoes_dos_extratos(abas_lidas, df_operacoes)
+    if not ex["tem_negociacao"] and not ex["tem_movimentacao"]:
+        st.warning("Nenhum dos arquivos da B3 é extrato de negociação ou de movimentação. Para a conferência de "
+                   "posição e de proventos, use a aba 🧾 Proventos, vendas e IR.")
+        return None
+    inicio_resumo = ({r["ticker"]: r["data_inicio"] for _, r in df_resumo.iterrows()}
+                     if df_resumo is not None and "data_inicio" in df_resumo.columns else None)
+    j = juntar_com_planilha(df_operacoes, ex, incluir_encerrados=st.session_state.get("b3_incluir_encerrados", False),
+                            hoje=pd.Timestamp(datetime.now(ZoneInfo("America/Sao_Paulo")).date()),
+                            inicio_resumo=inicio_resumo)
+    analise, n_custo0 = operacoes_para_analise(j["operacoes"])
+    j.update(extratos=ex, para_analise=analise[["ticker", "tipo", "quantidade", "preco", "data", "tipo_ativo"]],
+             n_custo0=n_custo0, negativas=posicoes_negativas(analise))
+    return j
+
+
+def _renderizar_juncao_b3(j: dict, planilha: bool) -> None:
+    """Resumo do que veio dos extratos da B3: linhas novas, diferenças e o
+    que falta preencher."""
+    ex, add = j["extratos"], j["adicionadas"]
+    per = ex.get("periodo")
+    per_txt = f" (negociações de {per[0]:%m/%Y} a {per[1]:%m/%Y})" if per else ""
+    a_completar = int(add["atencao"].fillna("").str.contains("preencha").sum()) if len(add) else 0
+    if planilha:
+        titulo = "Planilha + extratos da B3"
+        linhas = [f"<b>{j['casadas']}</b> operações da B3 já estão na sua planilha{per_txt}.",
+                  f"<b>{len(add)}</b> linha(s) vieram da B3 e entraram na análise." if len(add) else
+                  "Nada a acrescentar: a planilha tem tudo o que está nos extratos."]
+    else:
+        titulo = "Carteira montada com os extratos da B3"
+        linhas = [f"<b>{len(add)}</b> operações montadas a partir dos extratos{per_txt}."]
+    if j["diferencas"]:
+        linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>{len(j['diferencas'])} diferença(s)</b> entre a "
+                      "planilha e a B3 — vale a planilha; confira abaixo.")
+    if a_completar:
+        linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>{a_completar} linha(s) para completar</b> "
+                      "(preço de subscrição, custo atribuído de bonificação, posição anterior ao extrato)"
+                      + (f": até lá, {j['n_custo0']} entram com custo 0 e o preço médio desses ativos fica abaixo "
+                         "do real." if j["n_custo0"] else "."))
+    if j["encerrados_fora"]:
+        linhas.append(f"{len(j['encerrados_fora'])} ativo(s) encerrado(s) antes de "
+                      f"{datetime.now(ZoneInfo('America/Sao_Paulo')).year - 1}"
+                      + (" e fora da planilha" if planilha else "") + " ficaram de fora (não contam no IR deste ano "
+                      "nem do anterior).")
+    st.html(_caixa_branca(titulo, "".join(f"<div style='font-size:.86em;margin:2px 0'>{l}</div>" for l in linhas)))
+    if j["encerrados_fora"]:
+        st.checkbox("Incluir também os ativos encerrados há mais tempo (histórico completo)", key="b3_incluir_encerrados",
+                    help=", ".join(j["encerrados_fora"]))
+    fq = lambda q: "—" if q is None or pd.isna(q) else _fmt_qtde_milhar(float(q))
+    fp = lambda p: "—" if p is None or pd.isna(p) else f"{p:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    if len(add):
+        with st.expander(f"Linhas que vieram da B3 ({len(add)})", expanded=a_completar > 0 and len(add) <= 40):
+            linhas_tab = []
+            for r in add.itertuples():
+                cor = _COR_SINAL["ruim"] if "preencha" in str(r.atencao) else "#6b7280"
+                linhas_tab.append([f"<b>{html.escape(r.ticker)}</b>", nome_do_tipo(r.tipo), fq(r.quantidade),
+                                   fp(r.preco), f"{pd.Timestamp(r.data):%d/%m/%Y}", html.escape(str(r.origem)),
+                                   f"<span style='color:{cor}'>{html.escape(str(r.atencao or ''))}</span>"])
+            st.html(_tabela_html(["Ativo", "Tipo", "Qtde", "Preço", "Data", "Origem", "O que fazer"], linhas_tab))
+    if j["diferencas"]:
+        with st.expander(f"Diferenças entre a planilha e a B3 ({len(j['diferencas'])})", expanded=True):
+            st.html(_tabela_html(["Ativo", "Data (B3)", "Tipo", "Planilha", "B3", "O que pode ser"], [
+                [f"<b>{html.escape(d['ticker'])}</b>", f"{d['data']:%d/%m/%Y}", nome_do_tipo(d["tipo"]),
+                 html.escape(d["planilha"]), html.escape(d["b3"]),
+                 f"<span style='color:{_COR_SINAL['ruim']}'>{html.escape(d['o_que'])}</span>"]
+                for d in j["diferencas"]]))
+    extras = ([f"{a}" for a in j["negativas"]] + list(j["avisos"])
+              + [f"{t['planilha']}: mesmo ativo que {t['b3']} na B3 (troca de código)" for t in j["trocas"]]
+              + ([f"{len(j['so_planilha'])} compra(s)/venda(s) da planilha sem par nos extratos, no período deles: "
+                  "outra conta ou data diferente? " + ", ".join(sorted({s['ticker'] for s in j['so_planilha']}))]
+                 if j["so_planilha"] else [])
+              + ([f"{ex['desconhecidos']} arquivo(s) não reconhecido(s) como extrato da B3."] if ex["desconhecidos"]
+                 else []))
+    if extras:
+        with st.expander(f"Avisos ({len(extras)})"):
+            for e in extras:
+                st.markdown(f"- {_sem_formula(e)}")
+
+
 with tab_carteira:
     CAMINHO_MODELO = Path(__file__).resolve().parent / "modelos" / "modelo_carteira.xlsx"
 
@@ -737,7 +835,22 @@ with tab_carteira:
                     st.session_state.pop(chave, None)
                 st.rerun()
 
-    if bytes_planilha is not None:
+    arquivos_b3 = st.file_uploader(
+        "Arquivos da B3 (opcional) — extratos de negociação e de movimentação; pode enviar vários de uma vez",
+        key="carteira_b3", accept_multiple_files=True,
+        help="Área do Investidor da B3 → Extratos → Negociação e Movimentação, em Excel. Sem planilha, o painel "
+             "monta a carteira com eles; com planilha, completa o que falta e mostra as diferenças. Consolidados "
+             "anuais enviados aqui ajudam a saber o tipo de cada ativo.")
+    assinatura_b3 = tuple((a.name, a.size) for a in arquivos_b3 or [])
+    if st.session_state.get("b3_assinatura", ()) != assinatura_b3:
+        for chave in ("carteira_cenarios", "carteira_linhas_ganho", "carteira_linhas_analise", "visao_geral_dados"):
+            st.session_state.pop(chave, None)
+        st.session_state["b3_assinatura"] = assinatura_b3
+    area_b3 = st.container()  # resumo dos extratos: preenchido no fim do script (usa funções definidas adiante)
+    if bytes_planilha is None and arquivos_b3:
+        bytes_planilha = b""  # carteira só com os extratos da B3 (sem planilha)
+
+    if bytes_planilha:
         try:
             abas = pd.read_excel(io.BytesIO(bytes_planilha), sheet_name=None)
         except Exception as e:
@@ -775,6 +888,24 @@ with tab_carteira:
             tickers_encontrados += [normalizar_ticker(t)[0] for t in df_operacoes["ticker"]]
         tickers_encontrados = sorted(set(tickers_encontrados))
         tipos_planilha, avisos_tipos_planilha = tipos_da_planilha(df_resumo, df_operacoes)
+
+    if arquivos_b3:
+        chave_b3 = (assinatura_b3, hash(bytes_planilha), st.session_state.get("b3_incluir_encerrados", False))
+        if st.session_state.get("juncao_b3_chave") == chave_b3:
+            juncao_b3 = st.session_state.get("juncao_b3")
+        else:
+            juncao_b3 = _juntar_arquivos_b3(arquivos_b3, df_operacoes, df_resumo)
+            st.session_state["juncao_b3_chave"] = chave_b3
+        if juncao_b3 is not None:
+            df_operacoes = juncao_b3["para_analise"]
+            st.session_state["juncao_b3"] = juncao_b3
+            tickers_encontrados = sorted(set(tickers_encontrados)
+                                         | {normalizar_ticker(t)[0] for t in df_operacoes["ticker"]})
+            tipos_planilha, avisos_tipos_planilha = tipos_da_planilha(df_resumo, df_operacoes)
+        elif not st.session_state.get("planilha_bytes"):
+            bytes_planilha = None
+    else:
+        st.session_state.pop("juncao_b3", None)
 
 
 def _sem_formula(texto: str) -> str:
@@ -4580,3 +4711,9 @@ with tab_guia:
         "de bolso genéricas de mercado, não uma recomendação de investimento. Este painel "
         "não substitui um assessor/consultor licenciado (CVM)."
     )
+
+
+# Resumo dos extratos da B3 (aba Carteira), no espaço reservado logo abaixo do campo de envio
+if arquivos_b3 and st.session_state.get("juncao_b3") is not None:
+    with area_b3:
+        _renderizar_juncao_b3(st.session_state["juncao_b3"], planilha=bool(st.session_state.get("planilha_bytes")))
