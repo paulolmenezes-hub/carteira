@@ -2900,7 +2900,7 @@ def _renderizar_conferencia_b3(dados: dict) -> None:
              ["Proventos do ano em andamento", "Extrato de proventos recebidos", "Extratos → Proventos recebidos",
               "de 1º de janeiro até hoje"]]).replace("text-align:right", "text-align:left"))
         st.markdown(
-            "1. Entre em **investidor.b3.com.br** com a sua conta gov.br.\n"
+            "1. Entre na Área do Investidor da B3 (**investidor.b3.com.br**) com o seu CPF e a sua senha.\n"
             "2. Abra o caminho da tabela, escolha o ano ou o período e baixe em **Excel**.\n"
             "3. **Não renomeie** os arquivos: o painel lê o ano no nome do consolidado.\n"
             "4. Envie todos aqui de uma vez. Com mais de um arquivo do mesmo ano, vale o consolidado.\n\n"
