@@ -58,7 +58,7 @@ from carteira_analise.raio_x import (paga_x_gera, rendimento_real_anual, sinal_c
                                      selecionar_pares, sinal, sinal_pl, LIMIARES_FII)
 from carteira_analise.relatorio_pdf import gerar_relatorio
 from carteira_analise.extratos_b3 import (juntar_com_planilha, nome_do_tipo, operacoes_dos_extratos,
-                                          operacoes_para_analise, posicoes_negativas)
+                                          operacoes_para_analise, planilha_montada_xlsx, posicoes_negativas)
 from carteira_analise.informe_b3 import (ano_do_nome, conciliar, conferir_posicao, ler_posicao_consolidado,
                                          ler_proventos_informe, periodo_do_informe, resumo_conciliacao)
 from carteira_analise.metas import (CLASSES as CLASSES_META, METAS_PADRAO, TOLERANCIA_PP, classe_do_ativo, comparar,
@@ -661,7 +661,7 @@ tab_carteira, tab_visao, tab_dashboard, tab_ativo, tab_metas, tab_ir, tab_guia =
 ])
 
 
-def _juntar_arquivos_b3(arquivos, df_operacoes, df_resumo) -> dict | None:
+def _juntar_arquivos_b3(arquivos, df_operacoes, df_resumo, origem_planilha=None) -> dict | None:
     """Lê os arquivos da B3 enviados na aba Carteira e junta com a planilha
     (``extratos_b3``). None se nenhum for extrato de negociação ou de
     movimentação."""
@@ -684,6 +684,10 @@ def _juntar_arquivos_b3(arquivos, df_operacoes, df_resumo) -> dict | None:
         return None
     inicio_resumo = ({r["ticker"]: r["data_inicio"] for _, r in df_resumo.iterrows()}
                      if df_resumo is not None and "data_inicio" in df_resumo.columns else None)
+    if df_operacoes is not None and origem_planilha is not None:
+        # a coluna Origem da planilha (anotações do usuário) volta na planilha montada
+        df_operacoes = df_operacoes.assign(
+            origem=origem_planilha.reindex(df_operacoes.index).fillna("planilha").astype(str))
     j = juntar_com_planilha(df_operacoes, ex, incluir_encerrados=st.session_state.get("b3_incluir_encerrados", False),
                             hoje=pd.Timestamp(datetime.now(ZoneInfo("America/Sao_Paulo")).date()),
                             inicio_resumo=inicio_resumo)
@@ -722,6 +726,17 @@ def _renderizar_juncao_b3(j: dict, planilha: bool) -> None:
                       + (" e fora da planilha" if planilha else "") + " ficaram de fora (não contam no IR deste ano "
                       "nem do anterior).")
     st.html(_caixa_branca(titulo, "".join(f"<div style='font-size:.86em;margin:2px 0'>{l}</div>" for l in linhas)))
+    if len(add) or not planilha:
+        hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+        st.download_button(
+            "⬇️ Baixar planilha montada", planilha_montada_xlsx(
+                j["operacoes"], st.session_state.get("prejuizos_planilha"), hoje=pd.Timestamp(hoje),
+                tipos=st.session_state.get("carteira_tipos_confirmados")
+                or {t: _tipo_provavel(t, tipos_planilha) for t in tickers_encontrados}),
+            file_name=f"carteira_montada_{hoje:%Y-%m-%d}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            help="No formato do modelo: a sua planilha mais as linhas da B3, com a coluna Origem e, em amarelo, o "
+                 "que falta preencher. Da próxima vez, envie este arquivo junto com os extratos novos.")
     if j["encerrados_fora"]:
         st.checkbox("Incluir também os ativos encerrados há mais tempo (histórico completo)", key="b3_incluir_encerrados",
                     help=", ".join(j["encerrados_fora"]))
@@ -809,6 +824,7 @@ with tab_carteira:
     tipos_planilha: dict[str, str] = {}
     avisos_tipos_planilha: list[str] = []
     bytes_planilha = None
+    origem_planilha = None
 
     if arquivo is not None:
         bytes_planilha = arquivo.getvalue()
@@ -872,6 +888,9 @@ with tab_carteira:
         try:
             df_resumo = normalizar_aba_resumo(df_resumo_bruto) if df_resumo_bruto is not None else None
             df_operacoes = normalizar_aba_operacoes(df_operacoes_bruto) if df_operacoes_bruto is not None else None
+            col_origem = next((c for c in (df_operacoes_bruto.columns if df_operacoes_bruto is not None else [])
+                               if str(c).strip().lower() == "origem"), None)
+            origem_planilha = df_operacoes_bruto[col_origem] if col_origem is not None else None
         except ValueError as e:
             st.error(f"Problema nas colunas da planilha: {e}")
             st.stop()
@@ -894,7 +913,7 @@ with tab_carteira:
         if st.session_state.get("juncao_b3_chave") == chave_b3:
             juncao_b3 = st.session_state.get("juncao_b3")
         else:
-            juncao_b3 = _juntar_arquivos_b3(arquivos_b3, df_operacoes, df_resumo)
+            juncao_b3 = _juntar_arquivos_b3(arquivos_b3, df_operacoes, df_resumo, origem_planilha)
             st.session_state["juncao_b3_chave"] = chave_b3
         if juncao_b3 is not None:
             df_operacoes = juncao_b3["para_analise"]
