@@ -232,6 +232,39 @@ def _heuristica_tipo(ticker: str) -> str:
     return "fii" if numero.startswith("11") else "acao"
 
 
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _todos_fiis_em_cache():
+    from carteira_analise.fontes.fundamentus import buscar_todos_fiis_fundamentus
+    return buscar_todos_fiis_fundamentus()
+
+
+_ETFS_B3_CONHECIDOS = {"BOVA11", "BOVV11", "IVVB11", "SMAL11", "SPXI11", "HASH11", "XINA11", "NASD11",
+                       "DIVO11", "PIBB11", "BRAX11", "ECOO11", "GOLD11", "FIND11", "MATB11", "BBSD11",
+                       "XFIX11", "IMAB11", "B5P211", "IRFM11", "FIXA11", "WRLD11", "ACWI11", "EURP11",
+                       "QBTC11", "BITH11", "ETHE11", "DEFI11", "TECK11", "GOVE11", "SMAC11", "BOVB11",
+                       "POSB11", "SCVB11", "LFTS11", "B5MB11", "NTNS11", "IB5M11", "BOVX11", "XBOV11",
+                       "SPXB11", "USDB11"}
+
+
+def _tipo_provavel(ticker: str, tipos_planilha: dict) -> str:
+    """Tipo de um ativo: o da planilha; fora dela, código B3 terminado em 11
+    é conferido na lista de FIIs do Fundamentus (units como TAEE11 e KLBN11
+    são ações, não FIIs) e numa lista de ETFs conhecidos."""
+    if ticker in tipos_planilha:
+        return tipos_planilha[ticker]
+    chute = _heuristica_tipo(ticker)
+    base = ticker.replace(".SA", "")
+    if chute != "fii":
+        return chute
+    if base in _ETFS_B3_CONHECIDOS:
+        return "etf_br"
+    try:
+        fiis = _todos_fiis_em_cache()
+    except Exception:
+        return chute
+    return "fii" if not fiis or base in fiis else "acao"
+
+
 def _info_horario_analise() -> tuple[str, bool]:
     """Data/hora da análise (horário de Brasília) e um aviso heurístico de
     pregão possivelmente em andamento — o preço usado é sempre o mais
@@ -759,7 +792,7 @@ def _renderizar_juncao_b3(j: dict, planilha: bool) -> None:
                  f"<span style='color:{_COR_SINAL['ruim']}'>{html.escape(d['o_que'])}</span>"]
                 for d in j["diferencas"]]))
     extras = ([f"{a}" for a in j["negativas"]] + list(j["avisos"])
-              + [f"{t['planilha']}: mesmo ativo que {t['b3']} na B3 (troca de código)" for t in j["trocas"]]
+              + sorted({f"{t['planilha']}: mesmo ativo que {t['b3']} na B3 (troca de código)" for t in j["trocas"]})
               + ([f"{len(j['so_planilha'])} compra(s)/venda(s) da planilha sem par nos extratos, no período deles: "
                   "outra conta ou data diferente? " + ", ".join(sorted({s['ticker'] for s in j['so_planilha']}))]
                  if j["so_planilha"] else [])
@@ -2020,7 +2053,7 @@ with tab_carteira:
         singular = {"acao": "ação B3", "fii": "FII", "etf_br": "ETF B3", "acao_us": "ação EUA", "etf_us": "ETF EUA"}
         contagem: dict[str, int] = {}
         for ticker in tickers_encontrados:
-            t_ = tipos_planilha.get(ticker) or _heuristica_tipo(ticker)
+            t_ = _tipo_provavel(ticker, tipos_planilha)
             contagem[t_] = contagem.get(t_, 0) + 1
         st.markdown(f"**{len(tickers_encontrados)} ativos:** "
                     + " · ".join(f"{n} {plural[t_] if n != 1 else singular[t_]}"
@@ -2029,7 +2062,7 @@ with tab_carteira:
         with st.expander("Conferir ou corrigir o tipo de cada ativo", expanded=conferir):
             colunas = st.columns(6)
             for i, ticker in enumerate(tickers_encontrados):
-                chute = tipos_planilha.get(ticker) or _heuristica_tipo(ticker)
+                chute = _tipo_provavel(ticker, tipos_planilha)
                 # a chave muda com o tipo da planilha: planilha corrigida não fica presa à escolha anterior
                 chave = f"tipo_{ticker}_{tipos_planilha.get(ticker, 'auto')}"
                 with colunas[i % 6]:
@@ -3525,37 +3558,6 @@ def _juro_real_tesouro_hoje():
     from carteira_analise.fontes.tesouro import baixar_juro_real_tesouro_ipca
     serie = baixar_juro_real_tesouro_ipca()
     return float(serie.dropna().iloc[-1]) if serie is not None and len(serie.dropna()) else None
-
-
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
-def _todos_fiis_em_cache():
-    from carteira_analise.fontes.fundamentus import buscar_todos_fiis_fundamentus
-    return buscar_todos_fiis_fundamentus()
-
-
-_ETFS_B3_CONHECIDOS = {"BOVA11", "BOVV11", "IVVB11", "SMAL11", "SPXI11", "HASH11", "XINA11", "NASD11",
-                       "DIVO11", "PIBB11", "BRAX11", "ECOO11", "GOLD11", "FIND11", "MATB11", "BBSD11",
-                       "XFIX11", "IMAB11", "B5P211", "IRFM11", "FIXA11", "WRLD11", "ACWI11", "EURP11",
-                       "QBTC11", "BITH11", "ETHE11", "DEFI11", "TECK11", "GOVE11", "SMAC11", "BOVB11"}
-
-
-def _tipo_provavel(ticker: str, tipos_planilha: dict) -> str:
-    """Tipo de um ativo: o da planilha; fora dela, código B3 terminado em 11
-    é conferido na lista de FIIs do Fundamentus (units como TAEE11 e KLBN11
-    são ações, não FIIs) e numa lista de ETFs conhecidos."""
-    if ticker in tipos_planilha:
-        return tipos_planilha[ticker]
-    chute = _heuristica_tipo(ticker)
-    base = ticker.replace(".SA", "")
-    if chute != "fii":
-        return chute
-    if base in _ETFS_B3_CONHECIDOS:
-        return "etf_br"
-    try:
-        fiis = _todos_fiis_em_cache()
-    except Exception:
-        return chute
-    return "fii" if not fiis or base in fiis else "acao"
 
 
 @st.cache_data(ttl=12 * 3600, show_spinner=False)
