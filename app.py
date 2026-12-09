@@ -2889,10 +2889,24 @@ def _renderizar_conferencia_b3(dados: dict) -> None:
     abas "Posição" do consolidado. Os proventos são conferidos mais abaixo,
     com os mesmos arquivos."""
     st.markdown("#### 🔎 Conferir com a B3")
-    st.caption("Baixe na Área do Investidor da B3, em Excel, e envie aqui; pode mandar todos os anos de uma vez. Ano "
-               "fechado: Relatórios → Consolidado → Anual (serve para a posição em 31/12 e para os proventos). Ano "
-               "em andamento: Extratos → Proventos recebidos, de 1º de janeiro até hoje. Os arquivos ficam só nesta "
-               "sessão do navegador; nada é gravado no servidor.")
+    st.caption("Envie os arquivos da Área do Investidor da B3, em Excel; pode mandar todos de uma vez. Os arquivos "
+               "ficam só nesta sessão do navegador; nada é gravado no servidor.")
+    with st.expander("Quais arquivos baixar da B3", expanded=not st.session_state.get("ir_informe")):
+        st.html(_tabela_html(
+            ["O que conferir", "Arquivo da B3", "Onde achar", "Período"],
+            [["Posição em 31/12", "Consolidado anual", "Relatórios → Consolidado → Anual", "um por ano (desde 2020)"],
+             ["Proventos de ano fechado", "Consolidado anual (o mesmo)", "Relatórios → Consolidado → Anual",
+              "um por ano"],
+             ["Proventos do ano em andamento", "Extrato de proventos recebidos", "Extratos → Proventos recebidos",
+              "de 1º de janeiro até hoje"]]).replace("text-align:right", "text-align:left"))
+        st.markdown(
+            "1. Entre em **investidor.b3.com.br** com a sua conta gov.br.\n"
+            "2. Abra o caminho da tabela, escolha o ano ou o período e baixe em **Excel**.\n"
+            "3. **Não renomeie** os arquivos: o painel lê o ano no nome do consolidado.\n"
+            "4. Envie todos aqui de uma vez. Com mais de um arquivo do mesmo ano, vale o consolidado.\n\n"
+            "A B3 recebe os dados das corretoras com alguns dias de atraso: negócios e proventos muito recentes podem "
+            "ainda não aparecer no extrato. O painel compara só o que está na planilha e nos arquivos; o documento "
+            "oficial para a declaração continua sendo o informe de rendimentos da corretora.")
     arquivos = st.file_uploader("Consolidados anuais e extrato de proventos recebidos da B3 (.xlsx) — pode enviar "
                                 "vários de uma vez", key="ir_informe", accept_multiple_files=True)
     if not arquivos:
@@ -4361,7 +4375,8 @@ with tab_guia:
             "| **Quanto** ter de cada classe e de cada ativo? | 🎯 Metas: percentual por classe e limite por ativo |\n"
             "| Como a carteira **evoluiu**? | 🧭 Visão geral: patrimônio, rentabilidade × CDI, proventos |\n"
             "| O que **declarar**? | 🧾 Proventos, vendas e IR: dividendos, JCP e rendimentos por ano de pagamento |\n"
-            "| Posso **vender** sem IR? | 🧾 Proventos, vendas e IR: limite de R$ 20 mil no mês e apuração com prejuízo |\n\n"
+            "| Posso **vender** sem IR? | 🧾 Proventos, vendas e IR: limite de R$ 20 mil no mês e apuração com prejuízo |\n"
+            "| Minha **planilha** bate com a B3? | 🧾 Proventos, vendas e IR → Conferir com a B3: posição em 31/12 e proventos |\n\n"
             "Defina as regras antes (metas, limites e faixas) e use o painel para ver quando a carteira se "
             "afasta delas."
         )
