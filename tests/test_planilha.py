@@ -653,3 +653,45 @@ def test_resumo_com_duas_linhas_do_mesmo_ativo():
     assert [l.situacao for l in linhas] == ["Encerrada", "Aberta"]
     assert linhas[0].avisos == [] and linhas[1].avisos == []
     assert linhas[1].quantidade_aberta == 400 and linhas[1].preco_medio_atual == pytest.approx(17.89)
+
+
+def test_restituicao_de_capital_reduz_preco_medio_sem_mudar_quantidade():
+    import pytest
+    from carteira_analise.planilha import processar_carteira_combinada, construir_dashboard_por_ativo
+    from carteira_analise.posicoes import operacoes_por_ticker
+    from carteira_analise.regra_posicao import estado_a_partir_de_operacoes
+    from carteira_analise.vendas_ir import resultados_das_vendas
+    ops = _ops([["VIVT3", "compra", 200, 30.0, "2024-01-02"],
+                ["VIVT3", "compra", 100, 24.0, "2024-08-01"],          # reforço na queda
+                ["VIVT3", "venda", 100, 31.0, "2025-01-10"],
+                ["VIVT3", "Restituição de capital", 200, 1.233, "2025-07-15"],
+                ["VIVT3", "Desdobramento", 200, None, "2025-08-01"],  # 1:2 depois
+                ["VIVT3", "venda", 100, 20.0, "2025-09-01"]])
+    l = processar_carteira_combinada(None, ops, _fonte_fixa(18.0))[0]
+    pm_antes = 28.0  # (200×30 + 100×24) / 300
+    pm_depois = (pm_antes * 200 - 200 * 1.233) / 200 / 2
+    assert l.quantidade_aberta == 300 and l.preco_medio_atual == pytest.approx(pm_depois)
+    # venda anterior não muda; a posterior usa o custo já reduzido
+    assert l.ganho_realizado == pytest.approx(100 * (31.0 - pm_antes) + 100 * (20.0 - pm_depois))
+    d = construir_dashboard_por_ativo(None, ops, [l])[0]
+    assert d.saldo_final_qtde == 300 and d.eventos_quantidade == 200
+    # regra de faixas: PM cai, o reforço continua contado
+    est = estado_a_partir_de_operacoes(operacoes_por_ticker(None, ops)["VIVT3.SA"])
+    assert est["preco_medio"] == pytest.approx(pm_depois) and est["n_reforcos"] == 1
+    # IR: restituição não é venda; a venda seguinte usa o custo reduzido
+    from carteira_analise.posicoes import operacoes_por_ticker as _opt
+    from carteira_analise.planilha import operacoes_do_ticker
+    brutas, avisos, _ = operacoes_do_ticker(None, ops)
+    assert avisos == [] and [o["tipo"] for o in brutas].count("restituicao") == 1
+    r = resultados_das_vendas({"VIVT3.SA": brutas}, {"VIVT3.SA": "acao"})
+    assert len(r) == 2 and r.iloc[1]["custo"] == pytest.approx(100 * pm_depois)
+
+
+def test_restituicao_sem_posicao_ou_sem_valor():
+    from carteira_analise.planilha import processar_carteira_combinada, operacoes_do_ticker
+    sem_posicao = _ops([["X3", "Restituição de capital", 10, 1.0, "2024-01-02"],
+                        ["X3", "compra", 10, 5.0, "2024-02-01"]])
+    assert processar_carteira_combinada(None, sem_posicao, _fonte_fixa())[0].situacao == "erro"
+    sem_valor = _ops([["X3", "compra", 10, 5.0, "2024-01-02"], ["X3", "Restituição de capital", 10, 0, "2024-02-01"]])
+    _, avisos, _ = operacoes_do_ticker(None, sem_valor)
+    assert avisos and "preço inválido" in avisos[0]
