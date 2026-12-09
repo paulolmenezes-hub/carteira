@@ -46,7 +46,9 @@ INSTRUCOES = [
      "Onde achar: no fato relevante ou aviso aos acionistas da empresa sobre a bonificação (site de Relações com "
      "Investidores ou rad.cvm.gov.br), procurando por \"custo atribuído\" ou \"custo unitário\". Em units, "
      "multiplique pelo número de ações da unit (ex.: KLBN11 = 5 ações). Sem o valor, deixe 0 e corrija depois.\n"
-     "   • Fração vendida em leilão: lance como Venda, com o valor recebido.", None),
+     "   • Fração vendida em leilão: lance como Venda, com o valor recebido.\n"
+     "   • Restituição de capital (em FII, amortização): quantidade = ações que você tinha na data; preço = valor "
+     "devolvido por ação. Não muda a quantidade, só reduz o preço médio.", None),
     ("5. Ticker: B3 com ou sem .SA (VALE3 ou VALE3.SA); EUA como no Yahoo Finance (BRK-B, NOBL). Recibo de "
      "subscrição de FII (XPML13, HGCR14...) pode ser lançado com o código do fundo (XPML11).", None),
     ("6. Tipo Ativo: Ação, FII ou ETF. Preços em reais (B3) ou dólares (EUA).", None),
@@ -55,7 +57,7 @@ INSTRUCOES = [
     ("", None),
     ("A planilha enviada fica só na sua sessão do navegador: não é gravada no servidor.", "nota"),
 ]
-_ALTURAS = {3: 32, 5: 116, 6: 32, 8: 32}  # linhas com quebra de texto
+_ALTURAS = {3: 32, 5: 140, 6: 32, 8: 32}  # linhas com quebra de texto
 
 
 def _aba(ws, cabecalho, linhas, larguras, formatos):
@@ -84,7 +86,7 @@ def gerar(saida: Path = SAIDA) -> Path:
     tipo_ativo_ops = DataValidation(type="list", formula1='"Ação,FII,ETF"', allow_blank=True)
     ops.add_data_validation(tipo_ativo_ops)
     tipo_ativo_ops.add("F2:F2000")
-    tipo_op = DataValidation(type="list", formula1='"Compra,Venda,Bonificação,Desdobramento,Grupamento"',
+    tipo_op = DataValidation(type="list", formula1='"Compra,Venda,Bonificação,Desdobramento,Grupamento,Restituição de capital"',
                              allow_blank=True)
     ops.add_data_validation(tipo_op)
     tipo_op.add("B2:B2000")
