@@ -618,3 +618,120 @@ def operacoes_para_analise(operacoes: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     df.loc[sem_preco, "preco"] = 0.0
     df = df[~(tipo.isin(["grupamento"]) & df["quantidade"].isna())]
     return df, int(sem_preco.sum())
+
+
+# ---------------------------------------------------------------------------
+# Planilha montada (para baixar)
+# ---------------------------------------------------------------------------
+
+_AMARELO = "FFF3C4"
+
+
+_ROTULO_TIPO = {"acao": "Ação", "acao_us": "Ação", "fii": "FII", "etf_br": "ETF", "etf_us": "ETF"}
+
+
+def planilha_montada_xlsx(operacoes: pd.DataFrame, prejuizos: dict | None = None, hoje=None,
+                          tipos: dict[str, str] | None = None) -> bytes:
+    """Arquivo no formato do modelo — abas Instruções, Operações (Ticker,
+    Tipo, Quantidade, Preço, Data, Tipo Ativo, Origem, O que fazer) e IR —
+    com as operações juntadas (planilha + B3), em ordem de data. Linhas que
+    pedem atenção ficam em amarelo, com o que fazer. ``prejuizos``: aba IR
+    lida da planilha ({ano: {"acoes", "fii"}}). ``tipos``: ticker (com .SA) ->
+    tipo interno do painel ("acao", "fii", "etf_br"...), para preencher o
+    Tipo Ativo que ficou em branco (o mesmo que a análise usa)."""
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    hoje = pd.Timestamp(hoje or pd.Timestamp.today())
+    df = operacoes.copy()
+    df["k_data"] = df["data"].map(_data)
+    df = df.sort_values(["k_data", "ticker"], kind="stable")
+    wb = Workbook()
+
+    def cabecalho(ws, nomes, larguras):
+        ws.append(nomes)
+        for c in ws[1]:
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = PatternFill("solid", fgColor="1E3A8A")
+            c.alignment = Alignment(horizontal="center")
+        for i, w in enumerate(larguras):
+            ws.column_dimensions[chr(65 + i)].width = w
+        ws.freeze_panes = "A2"
+
+    ops = wb.active
+    ops.title = "Operações"
+    cabecalho(ops, ["Ticker", "Tipo", "Quantidade", "Preço", "Data", "Tipo Ativo", "Origem", "O que fazer"],
+              [13, 22, 12, 12, 12, 11, 34, 70])
+    amarelo = PatternFill("solid", fgColor=_AMARELO)
+    n_amarelas = 0
+    for r in df.itertuples():
+        tipo = normalizar_tipo_operacao(r.tipo)
+        tipo_txt = nome_do_tipo(tipo) if tipo else r.tipo
+        q = _num(r.quantidade)
+        p = _num(r.preco)
+        if tipo in ("desdobramento", "grupamento"):
+            p = None
+        tipo_ativo = r.tipo_ativo if isinstance(r.tipo_ativo, str) and r.tipo_ativo.strip() else None
+        atencao = str(r.atencao or "")
+        if tipo_ativo is None and tipos:
+            tipo_ativo = _ROTULO_TIPO.get(tipos.get(normalizar_ticker(r.ticker)[0]))
+            if tipo_ativo:
+                atencao = "; ".join(p for p in atencao.split("; ") if p and p != "confira o Tipo Ativo")
+        ops.append([str(r.ticker), tipo_txt, q, p, r.k_data.to_pydatetime() if r.k_data is not None else r.data,
+                    tipo_ativo, str(r.origem or ""), atencao or None])
+        linha = ops.max_row
+        ops.cell(linha, 4).number_format = "#,##0.00####"
+        ops.cell(linha, 5).number_format = "DD/MM/YYYY"
+        if atencao:
+            n_amarelas += 1
+            for c in range(1, 9):
+                ops.cell(linha, c).fill = amarelo
+    for faixa, opcoes in (("B2:B5000", "Compra,Venda,Bonificação,Desdobramento,Grupamento,Restituição de capital"),
+                          ("F2:F5000", "Ação,FII,ETF")):
+        dv = DataValidation(type="list", formula1=f'"{opcoes}"', allow_blank=True)
+        ops.add_data_validation(dv)
+        dv.add(faixa)
+    ops.auto_filter.ref = f"A1:H{ops.max_row}"
+
+    ir = wb.create_sheet("IR")
+    cabecalho(ir, ["Ano", "Prejuízo ações", "Prejuízo FIIs"], [10, 18, 18])
+    for ano, v in sorted((prejuizos or {}).items()) or [(hoje.year - 1, {"acoes": 0.0, "fii": 0.0})]:
+        ir.append([int(ano), float(v.get("acoes") or 0.0), float(v.get("fii") or 0.0)])
+    for linha in ir.iter_rows(min_row=2, min_col=2, max_col=3):
+        for c in linha:
+            c.number_format = "#,##0.00"
+
+    instr = wb.create_sheet("Instruções", 0)
+    instr.column_dimensions["A"].width = 112
+    textos = [
+        ("Planilha montada pelo painel", "titulo"),
+        (f"Gerada em {hoje:%d/%m/%Y} com a sua planilha (se enviada) e os extratos da B3. A coluna Origem diz de "
+         "onde veio cada linha.", None),
+        (f"1. Linhas em amarelo ({n_amarelas}): veja a coluna \"O que fazer\" — em geral, preencher o preço "
+         "(subscrição, custo atribuído da bonificação, posição anterior ao extrato) ou o Tipo Ativo. Depois de "
+         "preencher, pode apagar o texto e a cor.", None),
+        ("2. Confira as demais linhas como quiser: pode editar, acrescentar ou apagar. Quantidades e preços sempre "
+         "positivos; data do negócio (dd/mm/aaaa).", None),
+        ("3. Da próxima vez, envie esta planilha junto com os extratos novos da B3: o painel acrescenta só o que "
+         "faltar.", None),
+        ("4. Aba IR (opcional): prejuízo a compensar em 31/12 de cada ano, da sua declaração.", None),
+        ("", None),
+        ("A planilha enviada fica só na sua sessão do navegador: não é gravada no servidor.", "nota"),
+    ]
+    for texto, estilo in textos:
+        instr.append([texto or None])
+        cel = instr.cell(instr.max_row, 1)
+        cel.alignment = Alignment(wrap_text=True, vertical="top")
+        if estilo == "titulo":
+            cel.font = Font(bold=True, size=13, color="1E3A8A")
+        elif estilo == "nota":
+            cel.font = Font(italic=True, color="4B5563")
+        elif len(texto) > 110:
+            instr.row_dimensions[instr.max_row].height = 32
+    wb.active = 0
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
