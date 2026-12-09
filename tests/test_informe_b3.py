@@ -78,3 +78,39 @@ def test_extrato_de_proventos_recebidos():
     ano, ini, fim = periodo_do_informe(inf)
     assert ano == 2026 and ini == pd.Timestamp("2026-11-17") and fim == pd.Timestamp("2026-11-25")
     assert periodo_do_informe(ler_proventos_informe(_informe())) is None  # consolidado: sem datas
+
+
+def test_posicao_consolidado_e_conferencia_31_12():
+    from carteira_analise.informe_b3 import conferir_posicao, ler_posicao_consolidado
+    abas = {
+        "Posição - Ações": pd.DataFrame({"Produto": ["a", "b", "c", "d", None],
+                                         "Código de Negociação": ["ABCD3", "ABCD3F", "WXYZ4", "NOVO3", None],
+                                         "Quantidade": [100, 5, 200, 50, None]}),
+        "Posição - Fundos": pd.DataFrame({"Código de Negociação": ["HGCR11", "HGCR13", "FORA11"],
+                                          "Quantidade": [10, 2, 7]}),
+        "Posição - Renda Fixa": pd.DataFrame({"Código": ["CDB-X"], "Quantidade": [1]}),
+        "Proventos Recebidos": pd.DataFrame({"Produto": ["x"]}),
+    }
+    pos = ler_posicao_consolidado(abas)
+    q = dict(zip(pos["ticker"], pos["quantidade"]))
+    assert q == {"ABCD3": 105, "WXYZ4": 200, "NOVO3": 50, "HGCR11": 12, "FORA11": 7}
+    assert dict(zip(pos["ticker"], pos["classe"]))["HGCR11"] == "FII"
+    assert ler_posicao_consolidado({"Proventos Recebidos": pd.DataFrame({"Produto": ["x"]})}) is None
+    d = pd.Timestamp
+    ops = {
+        "ABCD3.SA": [{"data": d("2024-03-01"), "tipo": "compra", "quantidade": 105, "preco": 10.0},
+                     {"data": d("2025-12-29"), "tipo": "compra", "quantidade": 20, "preco": 10.0}],  # liquida em jan
+        "WXYZ4.SA": [{"data": d("2024-03-01"), "tipo": "compra", "quantidade": 100, "preco": 5.0},
+                     {"data": d("2025-05-01"), "tipo": "desdobramento", "quantidade": 0, "preco": 0.0}],
+        "VELH3.SA": [{"data": d("2024-03-01"), "tipo": "compra", "quantidade": 50, "preco": 5.0}],
+        "HGCR11.SA": [{"data": d("2024-03-01"), "tipo": "compra", "quantidade": 12, "preco": 100.0}],
+        "FORA11.SA": [{"data": d("2026-02-01"), "tipo": "compra", "quantidade": 7, "preco": 100.0}],
+        "QQQ": [{"data": d("2024-03-01"), "tipo": "compra", "quantidade": 1, "preco": 400.0}],
+    }
+    c = conferir_posicao(pos, ops, 2025).set_index("ticker")
+    assert c.loc["ABCD3", "situacao"] == "ok" and "D+2" in c.loc["ABCD3", "dica"]
+    assert c.loc["WXYZ4", "situacao"] == "diferente" and "desdobramento" in c.loc["WXYZ4", "dica"]
+    assert c.loc["VELH3", "situacao"] == "ok" and "NOVO3" in c.loc["VELH3", "dica"]  # troca de código
+    assert c.loc["HGCR11", "situacao"] == "ok"  # recibo somado ao fundo
+    assert c.loc["FORA11", "situacao"] == "fora" and "começa" in c.loc["FORA11", "dica"]
+    assert "QQQ" not in c.index
