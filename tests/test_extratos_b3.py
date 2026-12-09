@@ -113,3 +113,22 @@ def test_linha_da_b3_nao_deixa_planilha_negativa():
                     ["BTHF11.SA", "Venda", 700, 8.0, "2025-07-21", "FII"]])
     j = juntar_com_planilha(pl, operacoes_dos_extratos([mov], pl))
     assert j["adicionadas"].empty and "não entrou" in j["diferencas"][0]["o_que"]
+
+
+def test_planilha_montada_volta_para_o_painel():
+    import io
+    from carteira_analise.extratos_b3 import planilha_montada_xlsx
+    from carteira_analise.planilha import NOMES_ABA_OPERACOES, achar_aba, normalizar_aba_operacoes
+    from carteira_analise.vendas_ir import NOMES_ABA_IR, ler_prejuizos
+    neg = _neg([["10/02/2024", "Venda", V, "-", "X", "ANTG3", 100, 10.0, 1000.0],
+                ["10/03/2024", "Compra", V, "-", "X", "ANTG3", 50, 9.0, 450.0]])
+    pl = _planilha([["ABCD3.SA", "Compra", 100, 10.0, "2024-01-12", "Ação"]])
+    j = juntar_com_planilha(pl, operacoes_dos_extratos([neg], pl), hoje=pd.Timestamp("2024-12-01"))
+    dados = planilha_montada_xlsx(j["operacoes"], {2023: {"acoes": 100.0, "fii": 5.0}}, hoje=pd.Timestamp("2024-12-01"))
+    abas = pd.read_excel(io.BytesIO(dados), sheet_name=None)
+    assert list(abas) == ["Instruções", "Operações", "IR"]
+    ops = normalizar_aba_operacoes(achar_aba(abas, NOMES_ABA_OPERACOES))
+    assert len(ops) == 4 and ops["data"].is_monotonic_increasing
+    assert ler_prejuizos(achar_aba(abas, NOMES_ABA_IR)) == {2023: {"acoes": 100.0, "fii": 5.0}}
+    inicial = abas["Operações"][abas["Operações"]["Origem"] == "posição anterior ao extrato da B3"].iloc[0]
+    assert pd.isna(inicial["Preço"]) and "preencha" in inicial["O que fazer"]
