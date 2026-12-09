@@ -246,6 +246,12 @@ _ETFS_B3_CONHECIDOS = {"BOVA11", "BOVV11", "IVVB11", "SMAL11", "SPXI11", "HASH11
                        "SPXB11", "USDB11"}
 
 
+# units (ações) terminadas em 11: não estão na lista de FIIs
+_UNITS_B3_CONHECIDAS = {"ALUP11", "BPAC11", "BRBI11", "ENGI11", "IGTI11", "KLBN11", "SANB11", "SAPR11", "TAEE11",
+                        "CPLE11", "PPLA11", "RNEW11", "TIET11", "SULA11", "BIDI11", "AZEV11", "ITSA11"}
+_ACOES_COM_UNIT = {u[:4] + "3" for u in _UNITS_B3_CONHECIDAS}
+
+
 def _tipo_provavel(ticker: str, tipos_planilha: dict) -> str:
     """Tipo de um ativo: o da planilha; fora dela, código B3 terminado em 11
     é conferido na lista de FIIs do Fundamentus (units como TAEE11 e KLBN11
@@ -258,11 +264,16 @@ def _tipo_provavel(ticker: str, tipos_planilha: dict) -> str:
         return chute
     if base in _ETFS_B3_CONHECIDOS:
         return "etf_br"
+    if base in _UNITS_B3_CONHECIDAS:
+        return "acao"
     try:
         fiis = _todos_fiis_em_cache()
     except Exception:
         return chute
-    return "fii" if not fiis or base in fiis else "acao"
+    if not fiis or base in fiis:
+        return "fii"
+    # fora da lista de FIIs do Fundamentus: unit (ação) ou FII que não negocia mais (ex.: BCFF11, incorporado)
+    return "fii" if re.fullmatch(r"[A-Z]{4}11", base) and base[:4] + "3" not in _ACOES_COM_UNIT else "acao"
 
 
 def _info_horario_analise() -> tuple[str, bool]:
@@ -2040,8 +2051,8 @@ with tab_carteira:
                        f"pelo ticker (⚠️) — confira, principalmente os terminados em '11' (FII ou ETF).")
         else:
             st.caption(
-                "Adivinhamos o tipo pelo formato do ticker — confira se está certo antes de rodar "
-                "a análise, principalmente para tickers terminados em '11' (podem ser FII ou ETF). "
+                "Adivinhamos o tipo pelo código (lista de FIIs do Fundamentus, ETFs e units conhecidos) — "
+                "confira antes de rodar a análise, principalmente os terminados em '11' (FII, ETF ou unit). "
                 "Dica: uma coluna 'Tipo de ativo' (Ação, FII ou ETF) na planilha dispensa esta etapa."
             )
         for aviso in avisos_tipos_planilha:
