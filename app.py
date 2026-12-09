@@ -57,8 +57,8 @@ from carteira_analise.raio_x import (paga_x_gera, rendimento_real_anual, sinal_c
                                      pares_fii, posicao_entre_pares, proventos_por_ano, proximo_provento, risco_12m, tendencia_do_ativo,
                                      selecionar_pares, sinal, sinal_pl, LIMIARES_FII)
 from carteira_analise.relatorio_pdf import gerar_relatorio
-from carteira_analise.informe_b3 import (ano_do_nome, conciliar, ler_proventos_informe, periodo_do_informe,
-                                         resumo_conciliacao)
+from carteira_analise.informe_b3 import (ano_do_nome, conciliar, conferir_posicao, ler_posicao_consolidado,
+                                         ler_proventos_informe, periodo_do_informe, resumo_conciliacao)
 from carteira_analise.metas import (CLASSES as CLASSES_META, METAS_PADRAO, TOLERANCIA_PP, classe_do_ativo, comparar,
                                     dividir_aporte, metas_de_texto, metas_para_texto, LIMITES_PADRAO,
                                     limites_de_texto, limites_para_texto, metas_e_limites, pesos_dos_ativos)
@@ -2777,22 +2777,29 @@ _NOME_CATEGORIA_INFORME = {"dividendos": "Dividendos", "jcp": "JCP líquido", "r
 
 def _ler_arquivos_informe(arquivos) -> dict:
     """Lê os arquivos da B3 enviados (consolidados anuais e extratos de
-    proventos recebidos) e escolhe um por ano: o consolidado (ano inteiro)
-    tem preferência; entre extratos, o que vai mais longe."""
-    por_ano, erros = {}, []
-    for arq in arquivos:
+    proventos recebidos). Proventos: um arquivo por ano — o consolidado (ano
+    inteiro) tem preferência; entre extratos, o que vai mais longe. Posição
+    em 31/12: das abas "Posição" do consolidado anual."""
+    por_ano, posicoes, erros = {}, {}, []
+    for arq in arquivos or []:
         problema = problema_no_formato(arq.getvalue(), arq.name)
         if problema:
             erros.append((arq.name, problema))
             continue
         try:
-            informe = ler_proventos_informe(pd.read_excel(arq, sheet_name=None))
+            abas = pd.read_excel(io.BytesIO(arq.getvalue()), sheet_name=None)
+            informe = ler_proventos_informe(abas)
+            posicao = ler_posicao_consolidado(abas)
         except Exception as e:
             erros.append((arq.name, f"não foi possível ler ({e})"))
             continue
+        if posicao is not None:
+            ano_pos = ano_do_nome(arq.name)
+            if ano_pos:
+                posicoes[ano_pos] = (posicao, arq.name)
         if informe is None or informe.empty:
-            erros.append((arq.name, "não tem a aba 'Proventos Recebidos' do consolidado anual nem do extrato de "
-                                    "proventos recebidos da B3"))
+            if posicao is None:
+                erros.append((arq.name, "não é o consolidado anual nem o extrato de proventos recebidos da B3"))
             continue
         periodo = periodo_do_informe(informe)
         ano_arq = periodo[0] if periodo else ano_do_nome(arq.name)
@@ -2802,7 +2809,7 @@ def _ler_arquivos_informe(arquivos) -> dict:
         atual = por_ano.get(ano_arq)
         if atual is None or (atual[1] is not None and (periodo is None or periodo[2] > atual[1][2])):
             por_ano[ano_arq] = (informe, periodo, arq.name)
-    return {"por_ano": por_ano, "erros": erros}
+    return {"por_ano": por_ano, "posicoes": posicoes, "erros": erros}
 
 
 def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilha: set[str], fiis: set[str],
@@ -2810,19 +2817,15 @@ def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilh
     """Compara a tabela do ano com o arquivo da B3 enviado pelo usuário: o
     consolidado anual (ano fechado) ou o extrato de proventos recebidos (ano
     em andamento, comparado até a última data de pagamento do extrato)."""
-    st.markdown("#### 🔎 Conferir com a B3")
-    st.caption("Baixe na Área do Investidor da B3, em Excel, e envie aqui; pode mandar todos os anos de uma vez e "
-               "trocar o ano acima. Ano fechado: Relatórios → Consolidado → Anual. Ano em andamento: Extratos → "
-               "Proventos recebidos, de 1º de janeiro até hoje. O painel compara ativo por ativo e aponta onde está "
-               "cada diferença. Os arquivos ficam só nesta sessão do navegador; nada é gravado no servidor.")
-    arquivos = st.file_uploader("Consolidados anuais e extrato de proventos recebidos da B3 (.xlsx) — pode enviar "
-                                "vários de uma vez", key="ir_informe", accept_multiple_files=True)
+    st.markdown("#### 🔎 Proventos × B3")
+    arquivos = st.session_state.get("ir_informe")
     if not arquivos:
+        st.caption("Para conferir estes valores, envie os arquivos da B3 em **Conferir com a B3**, acima.")
         return
     lidos = _ler_arquivos_informe(arquivos)
-    for nome, msg in lidos["erros"]:
-        st.error(f"{nome}: {msg}")
     if not lidos["por_ano"]:
+        st.caption("Os arquivos enviados não têm proventos: envie o consolidado anual ou o extrato de proventos "
+                   "recebidos.")
         return
     anos_txt = ", ".join(str(a) for a in sorted(lidos["por_ano"]))
     if ano not in lidos["por_ano"]:
@@ -2875,6 +2878,60 @@ def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilh
     if len(ok):
         with st.expander(f"Linhas que batem ({len(ok)})"):
             st.html(_tabela_html(cab, linhas(ok)))
+
+
+_COR_SITUACAO_POSICAO = {"ok": "#1d4ed8", "diferente": "#b91c1c", "fora": "#6b7280"}
+
+
+def _renderizar_conferencia_b3(dados: dict) -> None:
+    """Envio dos arquivos da B3 (consolidados anuais e extrato de proventos
+    recebidos) e conferência da posição em 31/12: quantidade da planilha ×
+    abas "Posição" do consolidado. Os proventos são conferidos mais abaixo,
+    com os mesmos arquivos."""
+    st.markdown("#### 🔎 Conferir com a B3")
+    st.caption("Baixe na Área do Investidor da B3, em Excel, e envie aqui; pode mandar todos os anos de uma vez. Ano "
+               "fechado: Relatórios → Consolidado → Anual (serve para a posição em 31/12 e para os proventos). Ano "
+               "em andamento: Extratos → Proventos recebidos, de 1º de janeiro até hoje. Os arquivos ficam só nesta "
+               "sessão do navegador; nada é gravado no servidor.")
+    arquivos = st.file_uploader("Consolidados anuais e extrato de proventos recebidos da B3 (.xlsx) — pode enviar "
+                                "vários de uma vez", key="ir_informe", accept_multiple_files=True)
+    if not arquivos:
+        return
+    lidos = _ler_arquivos_informe(arquivos)
+    for nome, msg in lidos["erros"]:
+        st.error(f"{nome}: {msg}")
+    if not lidos["posicoes"]:
+        st.caption("Posição em 31/12: envie o consolidado anual (o extrato de proventos não traz a posição).")
+        return
+    resultados = {ano: conferir_posicao(pos, dados["ops"], ano)
+                  for ano, (pos, _) in sorted(lidos["posicoes"].items(), reverse=True)}
+    linhas_resumo = []
+    for ano, c in resultados.items():
+        n = c["situacao"].value_counts()
+        ok, dif, fora = int(n.get("ok", 0)), int(n.get("diferente", 0)), int(n.get("fora", 0))
+        cor = _COR_SITUACAO_POSICAO["diferente" if dif else "ok"]
+        txt = (f"<b style='color:{cor}'>{'todos batem' if not dif else f'{dif} diferença(s)'}</b>")
+        linhas_resumo.append([f"<b>31/12/{ano}</b>", str(ok), str(dif) if dif else "—", str(fora) if fora else "—", txt])
+    st.html(_caixa_branca("Posição em 31/12: planilha × B3", _tabela_html(
+        ["Data", "Batem", "Diferenças", "Fora da planilha", "Resultado"], linhas_resumo)
+        + "<div style='font-size:.72em;color:#6b7280;margin-top:4px'>Compara a quantidade de cada ativo (o consolidado "
+          "da B3 não traz o preço médio). Fora da planilha: ativos que a planilha não acompanha nessa data — não é "
+          "erro. Ativos dos EUA e renda fixa ficam de fora.</div>"))
+    ordem = {"diferente": 0, "fora": 1, "ok": 2}
+    for ano, c in resultados.items():
+        dif = int((c["situacao"] == "diferente").sum())
+        with st.expander(f"31/12/{ano} ativo por ativo" + (f" — {dif} diferença(s)" if dif else ""), expanded=dif > 0):
+            c = c.assign(_o=c["situacao"].map(ordem)).sort_values(["_o", "ticker"])
+            linhas_tab = []
+            for r in c.itertuples():
+                cor = _COR_SITUACAO_POSICAO[r.situacao]
+                d = (f"<b style='color:{cor}'>{'+' if r.diferenca > 0 else '−'}{_fmt_qtde_milhar(abs(r.diferenca))}</b>"
+                     if r.situacao == "diferente" else "—")
+                linhas_tab.append([f"<b>{html.escape(r.ticker)}</b>", html.escape(str(r.classe)),
+                                   _fmt_qtde_milhar(r.planilha) if r.planilha else "—",
+                                   _fmt_qtde_milhar(r.b3) if r.b3 else "—", d,
+                                   f"<span style='color:{cor}'>{html.escape(r.dica)}</span>"])
+            st.html(_tabela_html(["Ativo", "Classe", "Planilha", "B3", "Diferença", "O que pode ser"], linhas_tab))
 
 
 _MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
@@ -4265,6 +4322,10 @@ with tab_ir:
                     _renderizar_vendas_ir(dados_ir)
                 except Exception as e:
                     st.error(f"Não foi possível montar as vendas do mês ({e}).")
+                try:
+                    _renderizar_conferencia_b3(dados_ir)
+                except Exception as e:
+                    st.error(f"Não foi possível conferir com a B3 ({e}).")
                 st.markdown("#### Proventos para a declaração")
                 _renderizar_proventos_ir(dados_ir)
         except Exception as e:
