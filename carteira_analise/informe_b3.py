@@ -184,3 +184,129 @@ def resumo_conciliacao(c: pd.DataFrame) -> dict:
             tot[cat] = {"b3": float(parte["b3"].sum()), "painel": float(parte["painel"].sum()),
                         "b3_planilha": float(na["b3"].sum())}
     return {"totais": tot, "contagem": c["situacao"].value_counts().to_dict()}
+
+
+# ---------------------------------------------------------------------------
+# Posição em 31/12: abas "Posição - Ações / ETF / Fundos" do consolidado anual
+# ---------------------------------------------------------------------------
+
+_CLASSE_POSICAO = {"acoes": "Ação", "etf": "ETF", "fundos": "FII", "bdr": "BDR"}
+JANELA_LIQUIDACAO_DIAS = 7  # negócios nos últimos dias do ano podem liquidar só em janeiro (D+2)
+
+
+def ler_posicao_consolidado(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
+    """Abas "Posição - ..." da bolsa (com "Código de Negociação") ->
+    DataFrame (ticker, classe, quantidade), uma linha por código, somando
+    contas e corretoras. Recibo de subscrição de FII vai para o código do
+    fundo (como na planilha); fracionário (final F), para o código cheio.
+    Renda fixa e Tesouro ficam de fora. None se não houver essas abas."""
+    total: dict[str, float] = {}
+    classe: dict[str, str] = {}
+    achou = False
+    for nome, df in abas.items():
+        n = _sem_acento(nome)
+        if not n.startswith("posicao") or df is None or df.empty:
+            continue
+        colunas = {_sem_acento(c): c for c in df.columns}
+        c_cod = next((colunas[k] for k in colunas if "codigo de negociacao" in k), None)
+        c_qtd = colunas.get("quantidade")
+        if c_cod is None or c_qtd is None:
+            continue
+        achou = True
+        rotulo = next((v for k, v in _CLASSE_POSICAO.items() if k in n), "Outro")
+        for cod, q in zip(df[c_cod], df[c_qtd]):
+            cod = str(cod).strip().upper()
+            q = _numero(q)
+            if not _CODIGO_BOLSA.fullmatch(re.sub(r"F$", "", cod)) or q is None:
+                continue
+            t, _ = ticker_base(re.sub(r"^([A-Z]{4}\d{1,2})F$", r"\1", cod))
+            total[t] = total.get(t, 0.0) + q
+            classe.setdefault(t, rotulo)
+    if not achou:
+        return None
+    return pd.DataFrame([{"ticker": t, "classe": classe[t], "quantidade": q} for t, q in sorted(total.items())],
+                        columns=["ticker", "classe", "quantidade"])
+
+
+def _quantidade_ate(ops: list[dict], data, sem_negocios_depois=None) -> float:
+    """Quantidade ao fim de ``data``. Com ``sem_negocios_depois``, compras e
+    vendas depois dessa data não contam (ainda não liquidadas); eventos sim."""
+    q = 0.0
+    for op in ops:
+        d = pd.Timestamp(op["data"])
+        if d > pd.Timestamp(data):
+            continue
+        tipo = op["tipo"]
+        if sem_negocios_depois is not None and tipo in ("compra", "venda") and d > pd.Timestamp(sem_negocios_depois):
+            continue
+        if tipo in ("venda", "grupamento"):
+            q -= float(op["quantidade"])
+        else:  # compra, bonificação, desdobramento (restituição tem quantidade 0)
+            q += float(op["quantidade"])
+    return q
+
+
+def _dica_posicao(planilha: float, b3: float) -> str:
+    if planilha <= 1e-9:
+        return "não está na planilha nessa data: compra ou ativo não lançado?"
+    if b3 <= 1e-9:
+        return "não aparece na B3 em 31/12: venda não lançada?"
+    r = b3 / planilha
+    if r >= 1.5 and abs(r - round(r)) < 0.02:
+        return f"B3 tem {round(r):g} vezes a planilha: desdobramento não lançado?"
+    if r <= 1 / 1.5 and abs(1 / r - round(1 / r)) < 0.02:
+        return f"planilha tem {round(1 / r):g} vezes a B3: grupamento não lançado?"
+    if 1 < r < 1.5:
+        return "B3 tem mais: compra ou bonificação não lançada?"
+    return "planilha tem mais: venda não lançada ou compra a mais?"
+
+
+def conferir_posicao(posicao_b3: pd.DataFrame, ops_por_ticker: dict[str, list[dict]], ano: int) -> pd.DataFrame:
+    """Quantidade de cada ativo da B3 em 31/12/``ano``: planilha × B3.
+    ``ops_por_ticker``: operações da planilha (``operacoes_do_ticker``),
+    chaves com ou sem .SA (ativos dos EUA ficam de fora).
+
+    Situações: "ok" (bate; também quando a diferença é um negócio dos últimos
+    dias do ano, que liquida só em janeiro — D+2); "diferente" (com uma dica
+    do que pode ser); "fora" (o ativo não está na planilha, ou a planilha só
+    começa a acompanhá-lo depois dessa data: não é erro). Um código que só
+    aparece na planilha e outro só na B3, com a mesma quantidade, é tratado
+    como troca de código (ex.: MBLY3 -> TOKY3). Colunas: ticker, classe,
+    planilha, b3, diferenca, situacao, dica."""
+    fim = pd.Timestamp(ano, 12, 31)
+    corte = fim - pd.Timedelta(days=JANELA_LIQUIDACAO_DIAS)
+    planilha, liquidada, inicio = {}, {}, {}
+    for t, ops in ops_por_ticker.items():
+        base = str(t).upper().removesuffix(".SA")
+        if not _CODIGO_BOLSA.fullmatch(base) or not ops:
+            continue
+        planilha[base] = _quantidade_ate(ops, fim)
+        liquidada[base] = _quantidade_ate(ops, fim, sem_negocios_depois=corte)
+        inicio[base] = min(pd.Timestamp(o["data"]) for o in ops)
+    b3 = dict(zip(posicao_b3["ticker"], posicao_b3["quantidade"])) if posicao_b3 is not None else {}
+    classes = dict(zip(posicao_b3["ticker"], posicao_b3["classe"])) if posicao_b3 is not None else {}
+    linhas = []
+    for t in sorted(set(b3) | {k for k, q in planilha.items() if abs(q) > 1e-6}):
+        q_b3, q_p = float(b3.get(t, 0.0)), float(planilha.get(t, 0.0))
+        if abs(q_b3 - q_p) <= 1e-6:
+            sit, dica = "ok", "bate"
+        elif abs(q_b3 - liquidada.get(t, q_p)) <= 1e-6:
+            sit, dica = "ok", "bate: negócio do fim do ano liquidou só em janeiro (D+2)"
+        elif t not in planilha:
+            sit, dica = "fora", "ativo não está na planilha"
+        elif abs(q_p) <= 1e-6 and inicio[t] > fim:
+            sit, dica = "fora", f"a planilha começa este ativo em {inicio[t]:%d/%m/%Y}"
+        else:
+            sit, dica = "diferente", _dica_posicao(q_p, q_b3)
+        linhas.append({"ticker": t, "classe": classes.get(t, "—"), "planilha": q_p, "b3": q_b3,
+                       "diferenca": q_p - q_b3, "situacao": sit, "dica": dica})
+    # troca de código: só na planilha × só na B3, mesma quantidade
+    so_planilha = [l for l in linhas if l["situacao"] != "ok" and l["b3"] == 0 and l["planilha"] > 0]
+    so_b3 = [l for l in linhas if l["situacao"] != "ok" and l["planilha"] == 0 and l["b3"] > 0]
+    for lp in so_planilha:
+        par = next((lb for lb in so_b3 if abs(lb["b3"] - lp["planilha"]) <= 1e-6), None)
+        if par is not None:
+            so_b3.remove(par)
+            lp.update(situacao="ok", dica=f"bate com {par['ticker']} na B3: mesmo ativo com código novo")
+            par.update(situacao="ok", dica=f"bate com {lp['ticker']} na planilha: mesmo ativo com código novo")
+    return pd.DataFrame(linhas, columns=["ticker", "classe", "planilha", "b3", "diferenca", "situacao", "dica"])
