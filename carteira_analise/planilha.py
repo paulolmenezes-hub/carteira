@@ -348,6 +348,8 @@ _TIPOS_OPERACAO = {
     "desdobramento": "desdobramento", "desdobro": "desdobramento", "split": "desdobramento",
     "grupamento": "grupamento", "agrupamento": "grupamento", "inplit": "grupamento",
     "reverse split": "grupamento",
+    "restituicao": "restituicao", "restituicao de capital": "restituicao", "reducao de capital": "restituicao",
+    "devolucao de capital": "restituicao", "amortizacao": "restituicao",
 }
 EVENTOS_SOCIETARIOS = ("bonificacao", "desdobramento", "grupamento")
 
@@ -367,6 +369,9 @@ def aplicar_eventos_societarios(ops: list[dict]) -> list[dict]:
       (quantidade x fator, preço / fator) — o mesmo ajuste que as cotações
       históricas já trazem, o que mantém operações e histórico de preços na
       mesma escala. Custo total, ganho realizado e quantidade final não mudam;
+    - restituição de capital (ou amortização de FII) fica como está, com
+      quantidade 0 e o valor total devolvido em ``valor``: reduz o custo da
+      posição sem mudar a quantidade (Receita Federal);
     - bonificação vira compra das ações recebidas pelo custo atribuído
       informado pela empresa (coluna preço; 0 se não houver), como manda a
       Receita Federal, marcada como evento (não conta como aumento na queda).
@@ -400,6 +405,12 @@ def aplicar_eventos_societarios(ops: list[dict]) -> list[dict]:
             if q <= 0:
                 raise ValueError(f"bonificação em {pd.Timestamp(op['data']):%d/%m/%Y} sem posição aberta")
             op.update(tipo="compra", evento=True)
+        if tipo == "restituicao":
+            # devolve parte do capital: reduz o custo da posição, sem mudar a quantidade
+            if q <= 0:
+                raise ValueError(f"restituição de capital em {pd.Timestamp(op['data']):%d/%m/%Y} sem posição aberta")
+            saida.append(op)
+            continue
         if op["tipo"] == "venda":
             q -= op["quantidade"]
         else:
@@ -468,7 +479,7 @@ def operacoes_do_ticker(row_resumo, grupo_operacoes: pd.DataFrame | None) -> tup
             tipo = normalizar_tipo_operacao(row["tipo"])
             if tipo is None:
                 avisos.append(f"tipo inválido {row['tipo']!r} numa operação (use compra, venda, "
-                              f"bonificação, desdobramento ou grupamento)")
+                              f"bonificação, desdobramento, grupamento ou restituição de capital)")
                 continue
             try:
                 data_op = pd.Timestamp(row["data"])
@@ -489,10 +500,15 @@ def operacoes_do_ticker(row_resumo, grupo_operacoes: pd.DataFrame | None) -> tup
             if quantidade is None:
                 avisos.append(f"{tipo} de {data_op:%d/%m/%Y} com {motivo} — linha ignorada")
                 continue
-            if preco_op < 0 or (preco_op == 0 and tipo == "venda") or preco_op != preco_op:
+            if preco_op < 0 or (preco_op == 0 and tipo in ("venda", "restituicao")) or preco_op != preco_op:
                 avisos.append(f"{tipo} de {data_op:%d/%m/%Y} com preço inválido ({preco_bruto!r}) — linha ignorada")
                 continue
-            ops.append({"data": data_op, "tipo": tipo, "quantidade": quantidade, "preco": preco_op})
+            if tipo == "restituicao":
+                # quantidade = ações que receberam; preço = valor devolvido por ação. Não muda a posição.
+                ops.append({"data": data_op, "tipo": tipo, "quantidade": 0.0, "preco": 0.0,
+                            "valor": quantidade * preco_op, "acoes": quantidade})
+            else:
+                ops.append({"data": data_op, "tipo": tipo, "quantidade": quantidade, "preco": preco_op})
             n += 1
     ops, avisos_venda = ajustar_residuos_de_venda(ops)
     return ops, avisos + avisos_venda, n
@@ -757,7 +773,7 @@ def processar_carteira_combinada(
             try:
                 ops = aplicar_eventos_societarios(ciclo)
                 operacoes = [Operacao(data=o["data"].date(), tipo=o["tipo"], quantidade=o["quantidade"],
-                                      preco=o["preco"]) for o in ops]
+                                      preco=o["preco"], valor=o.get("valor", 0.0)) for o in ops]
                 r = avaliar_operacoes(operacoes, preco_atual=preco_atual, dividendos=divs)
             except ValueError as e:
                 linhas.append(LinhaCarteira(**base, situacao="erro", avisos=avisos_ciclo, erro=str(e)))

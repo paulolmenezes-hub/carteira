@@ -166,7 +166,7 @@ def conciliar(informe: pd.DataFrame, tabela_painel: pd.DataFrame, tickers_planil
                            "situacao": sit, "diagnostico": diag})
     for e in extras:
         diag = {"atualizacao": "atualização de provento pago com atraso (fora do Fundamentus)",
-                "restituicao": "não é renda: reduz o custo da ação"}.get(
+                "restituicao": "não é renda: reduz o custo da ação. Lance na aba Operações como Restituição de capital (quantidade de ações e valor por ação)"}.get(
             e["categoria"], f"{e.get('evento', 'outro evento')}: confira no informe")
         linhas.append({"ticker": e["ticker"], "categoria": e["categoria"], "b3": e["b3"], "painel": 0.0,
                        "diferenca": -e["b3"], "situacao": "informativo", "diagnostico": diag})

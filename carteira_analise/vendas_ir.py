@@ -87,6 +87,9 @@ def resultados_das_vendas(ops_por_ativo: dict[str, list[dict]], grupos: dict[str
         q, custo = 0.0, 0.0
         for o in padrao:
             qo, p = float(o["quantidade"]), float(o.get("preco") or 0.0)
+            if o["tipo"] == "restituicao":  # capital devolvido: reduz o custo, não é venda
+                custo = max(custo - float(o.get("valor", 0.0)), 0.0)
+                continue
             if o["tipo"] == "compra":
                 q += qo
                 custo += qo * p

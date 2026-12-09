@@ -98,6 +98,8 @@ def linha_do_tempo_ativo(ops: list[dict], meses: pd.PeriodIndex, precos: pd.Seri
                 q += qtd
             elif tipo == "grupamento":
                 q -= qtd
+            elif tipo == "restituicao":  # capital devolvido: reduz o custo, sem mudar a quantidade
+                custo = max(custo - float(op.get("valor") or 0.0), 0.0)
             if q < 1e-9:
                 q = custo = 0.0
         patrimonio = 0.0

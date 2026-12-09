@@ -125,13 +125,20 @@ def calcular_ganho_posicao_aberta(
 # =============================================================================
 @dataclass
 class Operacao:
-    """Uma operação de compra ou venda. ``tipo`` é 'compra' ou 'venda'."""
+    """Uma operação de compra ou venda. ``tipo`` é 'compra' ou 'venda' — ou
+    'restituicao' (restituição de capital): quantidade 0 e o total devolvido
+    em ``valor``, que reduz o custo da posição."""
     data: date
     tipo: str
     quantidade: float
     preco: float
+    valor: float = 0.0
 
     def __post_init__(self) -> None:
+        if self.tipo == "restituicao":
+            if self.valor <= 0:
+                raise ValueError("restituição de capital sem valor")
+            return
         if self.tipo not in ("compra", "venda"):
             raise ValueError("tipo deve ser 'compra' ou 'venda'")
         if self.quantidade <= 0:
@@ -184,6 +191,12 @@ def avaliar_operacoes(
     detalhes: list[str] = []
 
     for op in ops_ordenadas:
+        if op.tipo == "restituicao":
+            if quantidade_aberta <= 1e-9:
+                raise ValueError(f"restituição de capital em {op.data} sem posição aberta")
+            custo_medio = max(custo_medio * quantidade_aberta - op.valor, 0.0) / quantidade_aberta
+            detalhes.append(f"{op.data}: restituição de capital de {op.valor:.2f} — custo médio passa a {custo_medio:.2f}")
+            continue
         if op.tipo == "compra":
             novo_custo_total = custo_medio * quantidade_aberta + op.preco * op.quantidade
             quantidade_aberta += op.quantidade

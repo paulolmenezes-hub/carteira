@@ -266,6 +266,8 @@ def _posicao_na_data(ops: list[dict], data) -> tuple[float, float]:
         if op["tipo"] == "compra":  # eventos societários já convertidos (aplicar_eventos_societarios)
             q += op["quantidade"]
             custo += op["quantidade"] * op["preco"]
+        elif op["tipo"] == "restituicao":
+            custo = max(custo - op.get("valor", 0.0), 0.0)
         elif q > 0:
             pm = custo / q
             q = max(q - op["quantidade"], 0.0)

@@ -200,6 +200,9 @@ def estado_a_partir_de_operacoes(operacoes, historico_precos=None, config=None):
             aplicar_compra(estado, float(op['quantidade']), float(op['preco']), eh_reforco)
         elif op['tipo'] == 'venda':
             aplicar_venda(estado, float(op['quantidade']), float(op['preco']), config)
+        elif op['tipo'] == 'restituicao' and estado['quantidade'] > 0:
+            # capital devolvido: o preço médio cai, a quantidade fica
+            estado['preco_medio'] = max(estado['preco_medio'] - float(op.get('valor', 0.0)) / estado['quantidade'], 0.0)
         data_anterior = data
     if hist is not None and len(hist) > 0 and data_anterior is not None:
         _passar_precos(data_anterior, hist.index.max())
