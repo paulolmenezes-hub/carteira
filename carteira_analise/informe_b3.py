@@ -256,8 +256,8 @@ def _dica_posicao(planilha: float, b3: float) -> str:
         return f"B3 tem {round(r):g} vezes a planilha: desdobramento não lançado?"
     if r <= 1 / 1.5 and abs(1 / r - round(1 / r)) < 0.02:
         return f"planilha tem {round(1 / r):g} vezes a B3: grupamento não lançado?"
-    if 1 < r < 1.5:
-        return "B3 tem mais: compra ou bonificação não lançada?"
+    if r > 1:
+        return "B3 tem mais: compra, subscrição ou bonificação não lançada?"
     return "planilha tem mais: venda não lançada ou compra a mais?"
 
 
