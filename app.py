@@ -59,8 +59,10 @@ from carteira_analise.raio_x import (paga_x_gera, rendimento_real_anual, sinal_c
 from carteira_analise.relatorio_pdf import gerar_relatorio
 from carteira_analise.extratos_b3 import (juntar_com_planilha, nome_do_tipo, operacoes_dos_extratos,
                                           operacoes_para_analise, planilha_montada_xlsx, posicoes_negativas)
-from carteira_analise.informe_b3 import (ano_do_nome, conciliar, conferir_posicao, ler_posicao_consolidado,
-                                         ler_proventos_informe, periodo_do_informe, resumo_conciliacao)
+from carteira_analise.informe_b3 import (ano_do_nome, conciliar, conferir_posicao, juntar_extratos_recebidos,
+                                         ler_posicao_consolidado, ler_proventos_a_receber, ler_proventos_informe,
+                                         meses_sem_pagamento, periodo_do_informe, resumo_a_receber,
+                                         resumo_conciliacao)
 from carteira_analise.metas import (CLASSES as CLASSES_META, METAS_PADRAO, TOLERANCIA_PP, classe_do_ativo, comparar,
                                     dividir_aporte, metas_de_texto, metas_para_texto, LIMITES_PADRAO,
                                     limites_de_texto, limites_para_texto, metas_e_limites, pesos_dos_ativos)
@@ -3018,10 +3020,12 @@ _NOME_CATEGORIA_INFORME = {"dividendos": "Dividendos", "jcp": "JCP líquido", "r
 
 def _ler_arquivos_informe(arquivos) -> dict:
     """Lê os arquivos da B3 enviados (consolidados anuais e extratos de
-    proventos recebidos). Proventos: um arquivo por ano — o consolidado (ano
-    inteiro) tem preferência; entre extratos, o que vai mais longe. Posição
-    em 31/12: das abas "Posição" do consolidado anual."""
-    por_ano, posicoes, erros = {}, {}, []
+    proventos recebidos e a receber). Proventos de cada ano: o consolidado
+    (ano inteiro) tem preferência; sem ele, os extratos de recebidos do ano
+    são juntados sem repetir pagamentos. Posição em 31/12: das abas "Posição"
+    do consolidado anual. A receber: o extrato mais recente (pelo nome)."""
+    consolidados, extratos, posicoes, erros = {}, {}, {}, []
+    a_receber, nome_a_receber = None, ""
     for arq in arquivos or []:
         problema = problema_no_formato(arq.getvalue(), arq.name)
         if problema:
@@ -3029,10 +3033,15 @@ def _ler_arquivos_informe(arquivos) -> dict:
             continue
         try:
             abas = pd.read_excel(io.BytesIO(arq.getvalue()), sheet_name=None)
+            pendentes = ler_proventos_a_receber(abas)
             informe = ler_proventos_informe(abas)
             posicao = ler_posicao_consolidado(abas)
         except Exception as e:
             erros.append((arq.name, f"não foi possível ler ({e})"))
+            continue
+        if pendentes is not None:
+            if a_receber is None or arq.name >= nome_a_receber:  # o nome traz a data: fica o mais recente
+                a_receber, nome_a_receber = pendentes, arq.name
             continue
         if posicao is not None:
             ano_pos = ano_do_nome(arq.name)
@@ -3040,17 +3049,25 @@ def _ler_arquivos_informe(arquivos) -> dict:
                 posicoes[ano_pos] = (posicao, arq.name)
         if informe is None or informe.empty:
             if posicao is None:
-                erros.append((arq.name, "não é o consolidado anual nem o extrato de proventos recebidos da B3"))
+                erros.append((arq.name, "não é o consolidado anual nem um extrato de proventos da B3"))
             continue
         periodo = periodo_do_informe(informe)
-        ano_arq = periodo[0] if periodo else ano_do_nome(arq.name)
+        if periodo:
+            extratos.setdefault(periodo[0], []).append((informe, arq.name))
+            continue
+        ano_arq = ano_do_nome(arq.name)
         if not ano_arq:
             erros.append((arq.name, "não deu para saber o ano: mantenha o nome original do arquivo da B3"))
             continue
-        atual = por_ano.get(ano_arq)
-        if atual is None or (atual[1] is not None and (periodo is None or periodo[2] > atual[1][2])):
-            por_ano[ano_arq] = (informe, periodo, arq.name)
-    return {"por_ano": por_ano, "posicoes": posicoes, "erros": erros}
+        consolidados[ano_arq] = (informe, None, arq.name, [])
+    por_ano = dict(consolidados)
+    for ano, lista in extratos.items():
+        if ano in por_ano:
+            continue  # o consolidado do ano inteiro vale mais que os extratos
+        junto = juntar_extratos_recebidos([inf for inf, _ in lista])
+        nome = lista[0][1] if len(lista) == 1 else f"{len(lista)} extratos de proventos recebidos, juntados"
+        por_ano[ano] = (junto, periodo_do_informe(junto), nome, meses_sem_pagamento(junto))
+    return {"por_ano": por_ano, "posicoes": posicoes, "erros": erros, "a_receber": a_receber}
 
 
 def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilha: set[str], fiis: set[str],
@@ -3065,19 +3082,23 @@ def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilh
         return
     lidos = _ler_arquivos_informe(arquivos)
     if not lidos["por_ano"]:
-        st.caption("Os arquivos enviados não têm proventos: envie o consolidado anual ou o extrato de proventos "
-                   "recebidos.")
+        st.caption("Nenhum dos arquivos enviados traz proventos recebidos: para conferir estes valores, envie o "
+                   "consolidado anual ou o extrato de proventos recebidos.")
         return
     anos_txt = ", ".join(str(a) for a in sorted(lidos["por_ano"]))
     if ano not in lidos["por_ano"]:
         st.info(f"Arquivos enviados: {anos_txt}. Nenhum é de {ano}: escolha um desses anos acima ou envie o de {ano}.")
         return
-    informe, periodo, nome_arq = lidos["por_ano"][ano]
+    informe, periodo, nome_arq, buracos = lidos["por_ano"][ano]
     st.caption(f"Arquivos enviados: {anos_txt}. Conferindo {ano} com {nome_arq}.")
     if periodo:
         _, ini, fim = periodo
         st.caption(f"Extrato de proventos recebidos: pagamentos de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}. O painel entra "
                    f"na comparação só com o que pagou até {fim:%d/%m/%Y}.")
+        if buracos:
+            meses = ", ".join(f"{_MESES_CURTOS[m.month - 1]}/{m.year}" for m in buracos)
+            st.warning(f"Nenhum pagamento em {meses}. Se você recebeu proventos nesse período, falta o extrato dele: "
+                       "baixe e envie junto.")
         if recebidos is not None and len(recebidos):
             ate = recebidos[pd.to_datetime(recebidos["pagamento"]) <= fim]
             tab = resumo_por_ano(ate, ano)
@@ -3138,22 +3159,26 @@ def _renderizar_conferencia_b3(dados: dict) -> None:
             [["Posição em 31/12", "Consolidado anual", "Relatórios → Consolidado → Anual", "um por ano (desde 2020)"],
              ["Proventos de ano fechado", "Consolidado anual (o mesmo)", "Relatórios → Consolidado → Anual",
               "um por ano"],
-             ["Proventos do ano em andamento", "Extrato de proventos recebidos", "Extratos → Proventos recebidos",
-              "de 1º de janeiro até hoje"]]).replace("text-align:right", "text-align:left"))
+             ["Proventos do ano em andamento", "Extrato de proventos recebidos", "Extratos → Proventos → Recebidos",
+              "o que a tela mostrar (últimos 30 dias); junte os meses"],
+             ["Proventos a receber", "Extrato de proventos a receber", "Extratos → Proventos → A receber",
+              "o que a tela mostrar"]]).replace("text-align:right", "text-align:left"))
         st.markdown(
             "1. Entre na Área do Investidor da B3 (**investidor.b3.com.br**) com o seu CPF e a sua senha.\n"
             "2. Abra o caminho da tabela, escolha o ano ou o período e baixe em **Excel**.\n"
             "3. **Não renomeie** os arquivos: o painel lê o ano no nome do consolidado.\n"
-            "4. Envie todos aqui de uma vez. Com mais de um arquivo do mesmo ano, vale o consolidado.\n\n"
+            "4. Envie todos aqui de uma vez. Com mais de um arquivo do mesmo ano, vale o consolidado. Vários "
+            "extratos de proventos recebidos do mesmo ano são juntados, sem contar um pagamento duas vezes.\n\n"
             "**Rotina:** **todo janeiro**, o Consolidado Anual do ano que terminou (posição em 31/12 e proventos). "
-            "**Durante o ano**, se quiser conferir os proventos, o extrato de Proventos recebidos de 1º de janeiro "
-            "até hoje. Para manter a **planilha de operações** em dia (Negociação e Movimentação de cada mês), use o "
+            "**Todo mês**, se quiser, os extratos de Proventos **recebidos** e **a receber** do jeito que a tela abre "
+            "(sem filtro): envie junto com os recebidos dos meses anteriores, e o painel monta o ano. O \"a receber\" "
+            "aparece no quadro **A receber**, mais abaixo. Para manter a **planilha de operações** em dia (Negociação e Movimentação de cada mês), use o "
             "campo \"Arquivos da B3\" na aba 📂 Carteira.\n\n"
             "A B3 recebe os dados das corretoras com alguns dias de atraso: negócios e proventos muito recentes podem "
             "ainda não aparecer no extrato. O painel compara só o que está na planilha e nos arquivos; o documento "
             "oficial para a declaração continua sendo o informe de rendimentos da corretora.")
-    arquivos = st.file_uploader("Consolidados anuais e extrato de proventos recebidos da B3 (.xlsx) — pode enviar "
-                                "vários de uma vez", key="ir_informe", accept_multiple_files=True)
+    arquivos = st.file_uploader("Consolidados anuais e extratos de proventos (recebidos e a receber) da B3 (.xlsx) "
+                                "— pode enviar vários de uma vez", key="ir_informe", accept_multiple_files=True)
     if not arquivos:
         return
     lidos = _ler_arquivos_informe(arquivos)
@@ -3329,6 +3354,70 @@ def _renderizar_apuracao_ir(apuracao: pd.DataFrame, ano: int, nome_mes, fv) -> N
          "Prejuízo FIIs", "IR 20%"], linhas_a) + rodape))
 
 
+_TIPO_A_RECEBER = {"jcp": "JCP", "dividendo": "Dividendo", "dividendos": "Dividendo", "rendimento": "Rendimento",
+                   "rendimentos": "Rendimento", "amortizacao": "Amortização", "restituicao": "Restituição de capital"}
+_CATEGORIA_FUNDAMENTUS = {"dividendo": "dividendos", "rendimento": "rendimentos", "jcp": "jcp",
+                          "amortizacao": "amortizacao"}
+
+
+def _renderizar_a_receber(pend: pd.DataFrame | None, hoje) -> None:
+    """Quadro "A receber". Com o extrato de proventos a receber da B3 (enviado
+    em Conferir com a B3): os valores líquidos da B3, linhas iguais somadas,
+    e, à parte, o que só a estimativa do Fundamentus traz. Sem ele: a
+    estimativa (data-com passada e pagamento futuro ou sem data)."""
+    nome = lambda t: str(t).replace(".SA", "")
+    fv = lambda v: formatar_valor(v, "R$")
+    arquivos = st.session_state.get("ir_informe")
+    b3 = _ler_arquivos_informe(arquivos).get("a_receber") if arquivos else None
+    hoje = pd.Timestamp(hoje)
+    if b3 is None:
+        if pend is not None and len(pend):
+            linhas_p = [[nome(r.ticker), _TIPO_A_RECEBER.get(r.tipo, r.tipo), f"{pd.Timestamp(r.data_com):%d/%m/%Y}",
+                         f"{pd.Timestamp(r.pagamento):%d/%m/%Y}" if pd.notna(r.pagamento) else "sem data",
+                         fv(r.bruto)] for r in pend.itertuples()]
+            with st.expander(f"A receber ({len(pend)}): data-com passada, pagamento futuro ou ainda sem data"):
+                st.html(_tabela_html(["Ativo", "Tipo", "Data-com", "Pagamento", "Valor bruto"], linhas_p))
+                st.caption("Estimativa pelo Fundamentus. Para ver os valores da B3, envie o extrato de proventos a "
+                           "receber em **Conferir com a B3**, acima.")
+        return
+    tab = resumo_a_receber(b3)
+    vencidos = int((pd.to_datetime(tab["pagamento"]) < hoje).sum())
+    tab = tab[~(pd.to_datetime(tab["pagamento"]) < hoje)]
+    st.markdown("#### 📅 A receber")
+    if tab.empty:
+        st.info("O extrato de proventos a receber da B3 não tem pagamentos futuros.")
+    else:
+        mes = pd.to_datetime(tab["pagamento"]).dt.to_period("M")
+        meses = sorted(mes.dropna().unique())
+        partes = [f"{_MESES_CURTOS[m.month - 1]}/{m.year}: {fv(tab.loc[mes == m, 'valor'].sum())}" for m in meses[:2]]
+        if len(meses) > 2:
+            partes.append(f"depois: {fv(tab.loc[mes > meses[1], 'valor'].sum())}")
+        linhas_b3 = [[f"<b>{html.escape(r.ticker)}</b>", _TIPO_A_RECEBER.get(r.categoria, str(r.evento).capitalize()),
+                      f"{pd.Timestamp(r.pagamento):%d/%m/%Y}" if pd.notna(r.pagamento) else "sem data", fv(r.valor)]
+                     for r in tab.itertuples()]
+        st.html(_caixa_branca(
+            f"A receber, segundo a B3: {fv(tab['valor'].sum())} líquidos",
+            "<div style='font-size:.85em;margin-bottom:6px'>" + " · ".join(partes) + "</div>"
+            + _tabela_html(["Ativo", "Tipo", "Pagamento", "Valor líquido"], linhas_b3)
+            + "<div style='font-size:.72em;color:#6b7280;margin-top:4px'>Valores líquidos (no JCP, já sem o IR). "
+              "Pagamentos iguais do mesmo ativo e data aparecem somados.</div>"))
+    if vencidos:
+        st.caption(f"{vencidos} pagamento(s) do extrato já passaram da data e ficaram de fora: baixe o extrato de "
+                   "novo para atualizar.")
+    if pend is not None and len(pend):
+        listados = {(r.ticker, r.categoria) for r in b3.itertuples()}
+        so_est = pend[[(nome(r.ticker), _CATEGORIA_FUNDAMENTUS.get(r.tipo, r.tipo)) not in listados
+                       for r in pend.itertuples()]]
+        so_est = so_est[pd.to_datetime(so_est["pagamento"]).isna() | (pd.to_datetime(so_est["pagamento"]) >= hoje)]
+        if len(so_est):
+            linhas_e = [[nome(r.ticker), _TIPO_A_RECEBER.get(r.tipo, r.tipo), f"{pd.Timestamp(r.data_com):%d/%m/%Y}",
+                         f"{pd.Timestamp(r.pagamento):%d/%m/%Y}" if pd.notna(r.pagamento) else "sem data",
+                         fv(r.bruto)] for r in so_est.itertuples()]
+            with st.expander(f"Estimados pelo Fundamentus e ainda não listados pela B3 ({len(so_est)})"):
+                st.html(_tabela_html(["Ativo", "Tipo", "Data-com", "Pagamento", "Valor bruto"], linhas_e))
+                st.caption("A B3 recebe os anúncios com alguns dias de atraso; confira de novo mais tarde.")
+
+
 def _renderizar_proventos_ir(dados: dict) -> None:
     """Dividendos e JCP (ações) e rendimentos (FIIs) da B3 por ano de
     pagamento, para conferir a declaração do IR."""
@@ -3408,15 +3497,7 @@ def _renderizar_proventos_ir(dados: dict) -> None:
         st.download_button(f"⬇️ Baixar {ano} em Excel", planilha_ir.getvalue(), file_name=f"proventos_ir_{ano}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         _renderizar_conferencia_informe(tab, ano, {nome(t) for t in b3}, {nome(t) for t in fiis}, recebidos)
-    pend = a_receber(recebidos, hoje)
-    if pend is not None and len(pend):
-        tipo_txt = {"jcp": "JCP", "dividendo": "Dividendo", "rendimento": "Rendimento", "amortizacao": "Amortização",
-                    "outro": "Outro"}
-        linhas_p = [[nome(r.ticker), tipo_txt.get(r.tipo, r.tipo), f"{pd.Timestamp(r.data_com):%d/%m/%Y}",
-                     f"{pd.Timestamp(r.pagamento):%d/%m/%Y}" if pd.notna(r.pagamento) else "sem data",
-                     formatar_valor(r.bruto, "R$")] for r in pend.itertuples()]
-        with st.expander(f"A receber ({len(pend)}): data-com passada, pagamento futuro ou ainda sem data"):
-            st.html(_tabela_html(["Ativo", "Tipo", "Data-com", "Pagamento", "Valor bruto"], linhas_p))
+    _renderizar_a_receber(a_receber(recebidos, hoje), hoje)
     antigos = sem_data_antigos(recebidos, hoje)
     if antigos is not None and len(antigos):
         st.caption(f"{len(antigos)} provento(s) antigo(s) sem data de pagamento no Fundamentus não entram em nenhum "
