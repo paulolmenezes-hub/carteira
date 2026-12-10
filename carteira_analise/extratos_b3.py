@@ -70,14 +70,14 @@ def codigo_do_ativo(produto) -> tuple[str | None, str]:
     "RRRP9" -> ("RRRP3", "recibo"). ``produto`` pode vir como
     "VALE3 - VALE S.A."."""
     p = str(produto).strip().upper().split(" ")[0]
-    p = re.sub(r"^([A-Z]{4}\d{1,2})F$", r"\1", p)
-    if not re.fullmatch(r"[A-Z]{4}\d{1,2}B?", p):
+    p = re.sub(r"^([A-Z][A-Z0-9]{3}\d{1,2})F$", r"\1", p)
+    if not re.fullmatch(r"[A-Z][A-Z0-9]{3}\d{1,2}B?", p):
         return None, ""
-    if re.fullmatch(r"[A-Z]{4}12", p):
+    if re.fullmatch(r"[A-Z][A-Z0-9]{3}12", p):
         return p[:4] + "11", "direito"
-    if re.fullmatch(r"[A-Z]{4}1[3-5]", p):
+    if re.fullmatch(r"[A-Z][A-Z0-9]{3}1[3-5]", p):
         return p[:4] + "11", "recibo"
-    m = re.fullmatch(r"([A-Z]{4})(1|2|9|10)", p)
+    m = re.fullmatch(r"([A-Z][A-Z0-9]{3})(1|2|9|10)", p)
     if m:  # ações: 1/2 = direito ON/PN, 9/10 = recibo ON/PN
         base = m.group(1) + ("3" if m.group(2) in ("1", "9") else "4")
         return base, "direito" if m.group(2) in ("1", "2") else "recibo"
@@ -136,8 +136,8 @@ def _negociacoes(df: pd.DataFrame) -> tuple[list[dict], list[str]]:
     grupos: dict[tuple, list[float]] = {}
     avisos = []
     for _, r in df.iterrows():
-        if c_merc and "renda fixa" in _sem_acento(r[c_merc]):
-            continue
+        # "Renda Fixa" no extrato inclui ETFs de renda fixa negociados em bolsa (ex.: POSB11); CDB, LCI e
+        # títulos não têm código de bolsa e caem fora em codigo_do_ativo
         tipo = _sem_acento(r[c_tipo])
         if tipo not in ("compra", "venda"):
             continue
@@ -175,19 +175,21 @@ def liquidacoes_da_movimentacao(df: pd.DataFrame) -> list[dict]:
     for _, r in df.iterrows():
         if _sem_acento(r[c_mov]) != "transferencia - liquidacao":
             continue
-        t, _ = codigo_do_ativo(r[c_prod])
+        t, papel = codigo_do_ativo(r[c_prod])
         d, q = _data(r[c_data]), _num(r[c_q])
         if t is None or d is None or not q:
             continue
         saida.append({"ticker": t, "data": d, "entrada": _sem_acento(r[c_es]) == "credito", "quantidade": q,
-                      "preco": _num(r[c_p]) if c_p else None})
+                      "preco": _num(r[c_p]) if c_p else None, "recibo": papel != "ativo"})
     return saida
 
 
 def lacunas_da_negociacao(negocios: list[dict], liquidacoes: list[dict], folga_dias: int = 7) -> list[dict]:
     """Períodos em que a movimentação mostra liquidações de negócios (com
     preço) mas o extrato de negociação enviado não tem negócio nenhum nos
-    dias anteriores: em geral, um período que não foi baixado.
+    dias anteriores: um período que não foi baixado, ou negócios que a B3
+    não lista no extrato de negociação (ex.: encerramento de operação
+    estruturada).
     [{inicio, fim, liquidacoes, exemplos}]."""
     if not negocios:
         return []
@@ -195,7 +197,9 @@ def lacunas_da_negociacao(negocios: list[dict], liquidacoes: list[dict], folga_d
     ini_neg, fim_neg = datas_neg[0], datas_neg[-1]
     sem = []
     for l in liquidacoes:
-        if l["preco"] is None or not (ini_neg <= l["data"] <= fim_neg + pd.Timedelta(days=folga_dias)):
+        # recibo de subscrição liquidado não é negócio de pregão: não indica período faltando
+        if (l["preco"] is None or l.get("recibo")
+                or not (ini_neg <= l["data"] <= fim_neg + pd.Timedelta(days=folga_dias))):
             continue
         tem = any(l["data"] - pd.Timedelta(days=folga_dias) <= d <= l["data"] for d in datas_neg)
         if not tem:
@@ -215,7 +219,7 @@ def lacunas_da_negociacao(negocios: list[dict], liquidacoes: list[dict], folga_d
                              f"(liquidada {l['data']:%d/%m/%Y})" for l in g["itens"][:4])
         saida.append({"inicio": (antes[-1] + pd.Timedelta(days=1)) if antes else g["inicio"] - pd.Timedelta(days=7),
                       "fim": (depois[0] - pd.Timedelta(days=1)) if depois else g["fim"],
-                      "liquidacoes": len(g["itens"]), "exemplos": exemplos})
+                      "liquidacoes": len(g["itens"]), "exemplos": exemplos, "itens": g["itens"]})
     return saida
 
 
@@ -467,7 +471,7 @@ def escolher_subscricao(ticker: str, data_exercicio, subscricoes: list[dict]) ->
     """Entre as subscrições publicadas pela B3 para o emissor, a do ativo
     (ON, PN, cota de FII ou unit, pelo ISIN) cujo período contém a data do
     exercício: depois da data-com e até alguns dias após a subscrição."""
-    num = re.sub(r"^[A-Z]{4}", "", ticker.removesuffix(".SA"))
+    num = re.sub(r"^[A-Z][A-Z0-9]{3}", "", ticker.removesuffix(".SA"))
     classes = _CLASSE_ISIN.get(num, ())
     d = pd.Timestamp(data_exercicio)
     melhores = []
@@ -703,9 +707,18 @@ def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
     # avisos dos extratos só dos ativos que ficaram na carteira (planilha ou adicionados)
     na_carteira = set(inicio_planilha) | set(adicionadas["ticker"])
     avisos = [a for a in extratos.get("avisos", []) if a.split(":")[0] in na_carteira]
+    # período fora do extrato de negociação: só interessa se envolve ativos acompanhados nessa data
+    lacunas = []
+    for lac in extratos.get("lacunas", []):
+        itens = [l for l in lac.get("itens", []) if l["ticker"] in set(adicionadas["ticker"])
+                 or (l["ticker"] in inicio_planilha and l["data"] >= inicio_planilha[l["ticker"]])]
+        if itens:
+            lacunas.append({**lac, "liquidacoes": len(itens), "itens": itens, "exemplos": ", ".join(
+                f"{'compra' if l['entrada'] else 'venda'} de {_fmt(l['quantidade'])} {l['ticker']} "
+                f"(liquidada {l['data']:%d/%m/%Y})" for l in itens[:4])})
     return {"operacoes": juntas, "adicionadas": adicionadas, "diferencas": diferencas, "so_planilha": so_planilha,
             "trocas": trocas, "casadas": casadas, "antes_da_planilha": antes, "encerrados_fora": sorted(encerrados),
-            "avisos": avisos, "lacunas": extratos.get("lacunas", []), "precos_sugeridos": precos_b3["sugeridos"], "b3_falhou": precos_b3["b3_falhou"],
+            "avisos": avisos, "lacunas": lacunas, "precos_sugeridos": precos_b3["sugeridos"], "b3_falhou": precos_b3["b3_falhou"],
             "b3_erro": precos_b3["erro"]}
 
 

@@ -53,9 +53,9 @@ def ticker_base(produto: str) -> tuple[str, bool]:
     """Código de negociação sem o recibo de subscrição: "CPTS11B" -> ("CPTS11", True);
     "HGCR13" -> ("HGCR11", True)."""
     p = str(produto).strip().upper().split(" ")[0]
-    if re.fullmatch(r"[A-Z]{4}\d{1,2}B", p):
+    if re.fullmatch(r"[A-Z][A-Z0-9]{3}\d{1,2}B", p):
         return p[:-1], True
-    if re.fullmatch(r"[A-Z]{4}1[2-5]", p):  # recibo de subscrição de FII (HGCR13, MXRF14) -> o fundo
+    if re.fullmatch(r"[A-Z][A-Z0-9]{3}1[2-5]", p):  # recibo de subscrição de FII (HGCR13, MXRF14) -> o fundo
         return p[:4] + "11", True
     return p, False
 
@@ -66,7 +66,7 @@ def ano_do_nome(nome_arquivo: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
-_CODIGO_BOLSA = re.compile(r"[A-Z]{4}\d{1,2}B?")
+_CODIGO_BOLSA = re.compile(r"[A-Z][A-Z0-9]{3}\d{1,2}B?")
 
 
 def ler_proventos_informe(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
@@ -135,7 +135,7 @@ def conciliar(informe: pd.DataFrame, tabela_painel: pd.DataFrame, tickers_planil
         t = r.ticker
         if r.recibo:
             recibos.setdefault(t, []).append(r.produto)
-        if r.categoria == "rendimentos" and t not in fiis and not re.fullmatch(r"[A-Z]{4}11", t):
+        if r.categoria == "rendimentos" and t not in fiis and not re.fullmatch(r"[A-Z][A-Z0-9]{3}11", t):
             extras.append({"ticker": t, "categoria": "atualizacao", "b3": r.valor})  # ação: atualização monetária
             continue
         if r.categoria in ("restituicao", "outro"):
@@ -219,7 +219,7 @@ def ler_posicao_consolidado(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | Non
             q = _numero(q)
             if not _CODIGO_BOLSA.fullmatch(re.sub(r"F$", "", cod)) or q is None:
                 continue
-            t, _ = ticker_base(re.sub(r"^([A-Z]{4}\d{1,2})F$", r"\1", cod))
+            t, _ = ticker_base(re.sub(r"^([A-Z][A-Z0-9]{3}\d{1,2})F$", r"\1", cod))
             total[t] = total.get(t, 0.0) + q
             classe.setdefault(t, rotulo)
     if not achou:

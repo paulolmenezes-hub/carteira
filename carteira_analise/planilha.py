@@ -21,10 +21,10 @@ import pandas as pd
 
 from .ganhos import Operacao, avaliar_operacoes
 
-_PADRAO_TICKER_B3 = re.compile(r"^[A-Z]{4}\d{1,2}$")
+_PADRAO_TICKER_B3 = re.compile(r"^[A-Z][A-Z0-9]{3}\d{1,2}$")
 
 
-_RECIBO_FII = re.compile(r"[A-Z]{4}1[2-5]")
+_RECIBO_FII = re.compile(r"[A-Z][A-Z0-9]{3}1[2-5]")
 
 
 def normalizar_ticker(ticker_bruto: str) -> tuple[str, bool]:
