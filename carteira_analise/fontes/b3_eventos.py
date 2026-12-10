@@ -27,7 +27,9 @@ def _b64(obj: dict) -> str:
 
 
 def _get_json(caminho: str, timeout: float = 12):
-    req = urllib.request.Request(BASE + caminho, headers={"User-Agent": _USER_AGENT, "Accept": "application/json"})
+    req = urllib.request.Request(BASE + caminho, headers={
+        "User-Agent": _USER_AGENT, "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "pt-BR,pt;q=0.9", "Referer": BASE + "/listedCompaniesPage/"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         corpo = resp.read().decode("utf-8").strip()
     return json.loads(corpo) if corpo else None  # emissor sem página (ex.: código antigo): nada a sugerir
