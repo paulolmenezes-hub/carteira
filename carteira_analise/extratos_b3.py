@@ -401,9 +401,65 @@ def _juntar_trocas_de_codigo(por_ticker: dict[str, list[dict]], da_planilha: set
                 break
 
 
+_CLASSE_ISIN = {"3": ("ACNOR",), "4": ("ACNPR",), "5": ("ACNPA",), "6": ("ACNPB",), "11": ("CTF", "UNT", "CDAM")}
+
+
+def escolher_subscricao(ticker: str, data_exercicio, subscricoes: list[dict]) -> dict | None:
+    """Entre as subscrições publicadas pela B3 para o emissor, a do ativo
+    (ON, PN, cota de FII ou unit, pelo ISIN) cujo período contém a data do
+    exercício: depois da data-com e até alguns dias após a subscrição."""
+    num = re.sub(r"^[A-Z]{4}", "", ticker.removesuffix(".SA"))
+    classes = _CLASSE_ISIN.get(num, ())
+    d = pd.Timestamp(data_exercicio)
+    melhores = []
+    for s in subscricoes:
+        if classes and not any(c in s["isin"] for c in classes):
+            continue
+        com = s.get("data_com")
+        fim = s.get("data_subscricao") or s.get("periodo_fim") or (com + pd.Timedelta(days=60) if com else None)
+        if com is None or fim is None:
+            continue
+        if com <= d <= fim + pd.Timedelta(days=20):  # exercício de sobras vem alguns dias depois
+            melhores.append(((d - com).days, s))
+    return min(melhores, key=lambda x: x[0])[1] if melhores else None
+
+
+def _sugerir_precos(novas: list[dict], buscar) -> dict:
+    """Preço de subscrição sugerido pela B3 para as linhas de subscrição sem
+    preço. ``buscar(emissor, fundo) -> [subscrições]`` (pode levantar erro)."""
+    sugeridos, falhou = 0, False
+    cache: dict = {}
+    for n in novas:
+        if n.get("preco") is not None or "subscrição" not in str(n.get("origem")):
+            continue
+        t = n["ticker"]
+        fundo_primeiro = n.get("tipo_ativo") == "FII" or (t.endswith("11") and n.get("tipo_ativo") != "Ação")
+        escolha = None
+        for fundo in ((True, False) if fundo_primeiro else (False,)):
+            chave = (t[:4], fundo)
+            if chave not in cache:
+                try:
+                    cache[chave] = buscar(t[:4], fundo)
+                except Exception:
+                    cache[chave] = None
+                    falhou = True
+            if cache[chave]:
+                escolha = escolher_subscricao(t, n["data"], cache[chave])
+                if escolha:
+                    break
+        if escolha:
+            n["preco"] = escolha["preco"]
+            com = escolha.get("data_com")
+            n["atencao"] = (f"preço de emissão sugerido pela B3 (R$ {escolha['preco']:.2f}".replace(".", ",")
+                            + (f", data-com {com:%d/%m/%Y}" if com is not None else "") + "): confira")
+            sugeridos += 1
+    return {"sugeridos": sugeridos, "b3_falhou": falhou}
+
+
 def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
                         tipos_conhecidos: dict[str, str] | None = None, incluir_encerrados: bool = False,
-                        hoje=None, inicio_resumo: dict[str, pd.Timestamp] | None = None) -> dict:
+                        hoje=None, inicio_resumo: dict[str, pd.Timestamp] | None = None,
+                        buscar_subscricoes=None) -> dict:
     """Junta a aba Operações (normalizada) com as operações dos extratos. A
     planilha prevalece:
 
@@ -549,6 +605,9 @@ def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
         novas += lista
     for n in novas:
         n["tipo_ativo"] = tipos.get(n["ticker"])
+    precos_b3 = _sugerir_precos(novas, buscar_subscricoes) if buscar_subscricoes else {"sugeridos": 0,
+                                                                                         "b3_falhou": False}
+    for n in novas:
         if not n["tipo_ativo"]:
             n["atencao"] = (n.get("atencao") + "; " if n.get("atencao") else "") + "confira o Tipo Ativo"
     so_planilha = []
@@ -576,7 +635,7 @@ def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
     avisos = [a for a in extratos.get("avisos", []) if a.split(":")[0] in na_carteira]
     return {"operacoes": juntas, "adicionadas": adicionadas, "diferencas": diferencas, "so_planilha": so_planilha,
             "trocas": trocas, "casadas": casadas, "antes_da_planilha": antes, "encerrados_fora": sorted(encerrados),
-            "avisos": avisos}
+            "avisos": avisos, "precos_sugeridos": precos_b3["sugeridos"], "b3_falhou": precos_b3["b3_falhou"]}
 
 
 def posicoes_negativas(operacoes: pd.DataFrame) -> list[str]:
