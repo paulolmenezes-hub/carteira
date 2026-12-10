@@ -427,7 +427,7 @@ def escolher_subscricao(ticker: str, data_exercicio, subscricoes: list[dict]) ->
 def _sugerir_precos(novas: list[dict], buscar) -> dict:
     """Preço de subscrição sugerido pela B3 para as linhas de subscrição sem
     preço. ``buscar(emissor, fundo) -> [subscrições]`` (pode levantar erro)."""
-    sugeridos, falhou = 0, False
+    sugeridos, falhou, erro = 0, False, ""
     cache: dict = {}
     for n in novas:
         if n.get("preco") is not None or "subscrição" not in str(n.get("origem")):
@@ -440,9 +440,10 @@ def _sugerir_precos(novas: list[dict], buscar) -> dict:
             if chave not in cache:
                 try:
                     cache[chave] = buscar(t[:4], fundo)
-                except Exception:
+                except Exception as e:
                     cache[chave] = None
                     falhou = True
+                    erro = erro or f"{type(e).__name__}: {e}"[:160]
             if cache[chave]:
                 escolha = escolher_subscricao(t, n["data"], cache[chave])
                 if escolha:
@@ -453,7 +454,7 @@ def _sugerir_precos(novas: list[dict], buscar) -> dict:
             n["atencao"] = (f"preço de emissão sugerido pela B3 (R$ {escolha['preco']:.2f}".replace(".", ",")
                             + (f", data-com {com:%d/%m/%Y}" if com is not None else "") + "): confira")
             sugeridos += 1
-    return {"sugeridos": sugeridos, "b3_falhou": falhou}
+    return {"sugeridos": sugeridos, "b3_falhou": falhou, "erro": erro}
 
 
 def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
@@ -605,8 +606,8 @@ def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
         novas += lista
     for n in novas:
         n["tipo_ativo"] = tipos.get(n["ticker"])
-    precos_b3 = _sugerir_precos(novas, buscar_subscricoes) if buscar_subscricoes else {"sugeridos": 0,
-                                                                                         "b3_falhou": False}
+    precos_b3 = (_sugerir_precos(novas, buscar_subscricoes) if buscar_subscricoes
+                 else {"sugeridos": 0, "b3_falhou": False, "erro": ""})
     for n in novas:
         if not n["tipo_ativo"]:
             n["atencao"] = (n.get("atencao") + "; " if n.get("atencao") else "") + "confira o Tipo Ativo"
@@ -635,7 +636,8 @@ def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
     avisos = [a for a in extratos.get("avisos", []) if a.split(":")[0] in na_carteira]
     return {"operacoes": juntas, "adicionadas": adicionadas, "diferencas": diferencas, "so_planilha": so_planilha,
             "trocas": trocas, "casadas": casadas, "antes_da_planilha": antes, "encerrados_fora": sorted(encerrados),
-            "avisos": avisos, "precos_sugeridos": precos_b3["sugeridos"], "b3_falhou": precos_b3["b3_falhou"]}
+            "avisos": avisos, "precos_sugeridos": precos_b3["sugeridos"], "b3_falhou": precos_b3["b3_falhou"],
+            "b3_erro": precos_b3["erro"]}
 
 
 def posicoes_negativas(operacoes: pd.DataFrame) -> list[str]:
