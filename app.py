@@ -775,7 +775,7 @@ def _renderizar_juncao_b3(j: dict, planilha: bool) -> None:
                       "por ela): estão na análise e em amarelo na planilha montada, para conferir.")
     elif j.get("b3_falhou"):
         linhas.append("<span style='color:#6b7280'>Não foi possível consultar a B3 agora para sugerir os preços de "
-                      "subscrição; ficam para preencher.</span>")
+                      f"subscrição; ficam para preencher. <small>({html.escape(j.get('b3_erro') or '')})</small></span>")
     if j["encerrados_fora"]:
         linhas.append(f"{len(j['encerrados_fora'])} ativo(s) encerrado(s) antes de "
                       f"{datetime.now(ZoneInfo('America/Sao_Paulo')).year - 1}"
