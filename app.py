@@ -3071,7 +3071,7 @@ def _ler_arquivos_informe(arquivos) -> dict:
 
 
 def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilha: set[str], fiis: set[str],
-                                    recebidos: pd.DataFrame | None = None) -> None:
+                                    recebidos: pd.DataFrame | None = None, sem_dados: set[str] | None = None) -> None:
     """Compara a tabela do ano com o arquivo da B3 enviado pelo usuário: o
     consolidado anual (ano fechado) ou o extrato de proventos recebidos (ano
     em andamento, comparado até a última data de pagamento do extrato)."""
@@ -3102,7 +3102,9 @@ def _renderizar_conferencia_informe(tab: pd.DataFrame, ano: int, tickers_planilh
         if recebidos is not None and len(recebidos):
             ate = recebidos[pd.to_datetime(recebidos["pagamento"]) <= fim]
             tab = resumo_por_ano(ate, ano)
-    c = conciliar(informe, tab, tickers_planilha, fiis)
+    sem_data = ({str(t).replace(".SA", "") for t in recebidos.loc[pd.to_datetime(recebidos["pagamento"]).isna(), "ticker"]}
+                if recebidos is not None and len(recebidos) else set())
+    c = conciliar(informe, tab, tickers_planilha, fiis, sem_dados=sem_dados, sem_data=sem_data)
     resumo = resumo_conciliacao(c)
     fv = lambda v: formatar_valor(v, "R$")
     caixas = []
@@ -3423,7 +3425,7 @@ def _renderizar_proventos_ir(dados: dict) -> None:
     pagamento, para conferir a declaração do IR."""
     st.caption("Pelo ano do PAGAMENTO, que é o que vale na declaração. Ações: dividendos isentos (ficha Rendimentos "
                "Isentos, código 09; desde 2026, retenção de 10% se a mesma empresa pagar mais de R$ 50 mil no mês a "
-               "você); JCP com IR retido na fonte de 15% até 2025 e 17,5% desde 2026, declarado pelo líquido (ficha "
+               "você); JCP com IR retido na fonte de 15% se anunciado até 2025 e 17,5% se anunciado desde 2026, declarado pelo líquido (ficha "
                "Tributação Exclusiva, código 10). FIIs: rendimentos isentos para pessoa física nas condições da lei; "
                "amortização é devolução de capital (reduz o custo, não é rendimento). Quantidade da sua planilha na "
                "data-com × valor por cota informado (Fundamentus). Para conferir: o documento oficial é o informe de "
@@ -3472,13 +3474,13 @@ def _renderizar_proventos_ir(dados: dict) -> None:
         st.info(f"Nenhum pagamento em {ano}.")
     else:
         tabela(acoes, ["dividendos", "jcp_bruto", "ir_retido", "jcp_liquido"],
-               ["Dividendos (isentos)", "JCP bruto", f"IR retido ({'17,5' if ano >= 2026 else '15'}%)", "JCP líquido"],
+               ["Dividendos (isentos)", "JCP bruto", f"IR retido ({'17,5' if ano > 2026 else '15 ou 17,5' if ano == 2026 else '15'}%)", "JCP líquido"],
                f"Ações — pagos em {ano}")
         tabela(fiis, ["rendimentos", "amortizacao"], ["Rendimentos (isentos)", "Amortização (devolução de capital)"],
                f"FIIs — pagos em {ano}")
         planilha_ir = io.BytesIO()
         renomear = {"ticker": "Ativo", "dividendos": "Dividendos (isentos)", "jcp_bruto": "JCP bruto",
-                    "ir_retido": f"IR retido ({'17,5' if ano >= 2026 else '15'}%)", "jcp_liquido": "JCP líquido",
+                    "ir_retido": f"IR retido ({'17,5' if ano > 2026 else '15 ou 17,5' if ano == 2026 else '15'}%)", "jcp_liquido": "JCP líquido",
                     "rendimentos": "Rendimentos FII (isentos)", "amortizacao": "Amortização FII",
                     "total_liquido": "Total líquido"}
         with pd.ExcelWriter(planilha_ir, engine="openpyxl") as w:
@@ -3496,7 +3498,8 @@ def _renderizar_proventos_ir(dados: dict) -> None:
                                 "liquido": "Líquido"}).to_excel(w, sheet_name="Detalhe", index=False)
         st.download_button(f"⬇️ Baixar {ano} em Excel", planilha_ir.getvalue(), file_name=f"proventos_ir_{ano}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        _renderizar_conferencia_informe(tab, ano, {nome(t) for t in b3}, {nome(t) for t in fiis}, recebidos)
+        _renderizar_conferencia_informe(tab, ano, {nome(t) for t in b3}, {nome(t) for t in fiis}, recebidos,
+                                        sem_dados=set(falhas))
     _renderizar_a_receber(a_receber(recebidos, hoje), hoje)
     antigos = sem_data_antigos(recebidos, hoje)
     if antigos is not None and len(antigos):
