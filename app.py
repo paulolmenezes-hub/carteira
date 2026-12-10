@@ -763,10 +763,12 @@ def _renderizar_juncao_b3(j: dict, planilha: bool) -> None:
         titulo = "Carteira montada com os extratos da B3"
         linhas = [f"<b>{len(add)}</b> operações montadas a partir dos extratos{per_txt}."]
     for lac in j.get("lacunas") or []:
-        linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>Falta extrato de negociação de {lac['inicio']:%d/%m/%Y} a "
-                      f"{lac['fim']:%d/%m/%Y}</b>: a movimentação mostra {lac['liquidacoes']} negócio(s) liquidado(s) "
-                      f"nesse período ({html.escape(lac['exemplos'])}). Baixe esse período na B3 (Extratos → "
-                      "Negociação) e envie junto.")
+        linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>Negócios fora do extrato de negociação, de "
+                      f"{lac['inicio']:%d/%m/%Y} a {lac['fim']:%d/%m/%Y}</b>: a movimentação mostra "
+                      f"{lac['liquidacoes']} negócio(s) liquidado(s) que não estão no extrato de negociação "
+                      f"({html.escape(lac['exemplos'])}). Se você não baixou esse período, baixe e envie junto; "
+                      "se baixou, a B3 não listou esses negócios (acontece, por exemplo, no encerramento de operação "
+                      "estruturada): lance-os na planilha pela nota de corretagem.")
     if j["diferencas"]:
         linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>{len(j['diferencas'])} diferença(s)</b> entre a "
                       "planilha e a B3 — vale a planilha; confira abaixo.")
