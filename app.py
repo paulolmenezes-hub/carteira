@@ -762,12 +762,17 @@ def _renderizar_juncao_b3(j: dict, planilha: bool) -> None:
     else:
         titulo = "Carteira montada com os extratos da B3"
         linhas = [f"<b>{len(add)}</b> operações montadas a partir dos extratos{per_txt}."]
+    for lac in j.get("lacunas") or []:
+        linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>Falta extrato de negociação de {lac['inicio']:%d/%m/%Y} a "
+                      f"{lac['fim']:%d/%m/%Y}</b>: a movimentação mostra {lac['liquidacoes']} negócio(s) liquidado(s) "
+                      f"nesse período ({html.escape(lac['exemplos'])}). Baixe esse período na B3 (Extratos → "
+                      "Negociação) e envie junto.")
     if j["diferencas"]:
         linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>{len(j['diferencas'])} diferença(s)</b> entre a "
                       "planilha e a B3 — vale a planilha; confira abaixo.")
     if a_completar:
         linhas.append(f"<b style='color:{_COR_SINAL['ruim']}'>{a_completar} linha(s) para completar</b> "
-                      "(preço de subscrição, custo atribuído de bonificação, posição anterior ao extrato)"
+                      "(preço de subscrição ou de oferta, custo atribuído de bonificação, posição anterior ao extrato)"
                       + (f": até lá, {j['n_custo0']} entram com custo 0 e o preço médio desses ativos fica abaixo "
                          "do real." if j["n_custo0"] else "."))
     if j.get("precos_sugeridos"):
