@@ -74,10 +74,13 @@ def ler_proventos_informe(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
     categoria, evento, valor, pagamento). ``pagamento`` só vem no extrato de
     proventos recebidos (NaT no consolidado). None se o arquivo não tiver
     essa aba."""
-    aba = next((df for nome, df in abas.items() if "provento" in _sem_acento(nome)), None)
+    aba = next((df for nome, df in abas.items()
+                if "provento" in _sem_acento(nome) and "receber" not in _sem_acento(nome)), None)
     if aba is None or aba.empty:
         return None
     colunas = {_sem_acento(c): c for c in aba.columns}
+    if any(k.startswith("previsao") for k in colunas):
+        return None  # extrato de proventos a receber (ver ler_proventos_a_receber)
     c_prod = next((colunas[k] for k in colunas if k.startswith("produto")), None)
     c_tipo = next((colunas[k] for k in colunas if "tipo" in k and "evento" in k), None)
     c_valor = next((colunas[k] for k in colunas if "valor liquido" in k), None)
@@ -98,6 +101,85 @@ def ler_proventos_informe(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
                        "categoria": _CATEGORIAS.get(_sem_acento(evento), "outro"),
                        "evento": str(evento).strip(), "valor": valor, "pagamento": pag})
     return pd.DataFrame(linhas, columns=["produto", "ticker", "recibo", "categoria", "evento", "valor", "pagamento"])
+
+
+def juntar_extratos_recebidos(informes: list[pd.DataFrame]) -> pd.DataFrame:
+    """Junta extratos de proventos recebidos (de períodos que podem se
+    sobrepor) sem contar um pagamento em dobro: a mesma linha (produto,
+    evento, data e valor) que aparece em mais de um arquivo conta uma vez;
+    repetida dentro de um mesmo arquivo, conta quantas vezes aparece nele."""
+    vistos: dict[tuple, int] = {}
+    partes = []
+    for inf in informes:
+        if inf is None or inf.empty:
+            continue
+        chave = list(zip(inf["produto"], inf["evento"], pd.to_datetime(inf["pagamento"]), inf["valor"].round(2)))
+        contagem: dict[tuple, int] = {}
+        manter = []
+        for k in chave:
+            contagem[k] = contagem.get(k, 0) + 1
+            manter.append(contagem[k] > vistos.get(k, 0))
+        for k, n in contagem.items():
+            vistos[k] = max(vistos.get(k, 0), n)
+        partes.append(inf[manter])
+    if not partes:
+        return pd.DataFrame(columns=["produto", "ticker", "recibo", "categoria", "evento", "valor", "pagamento"])
+    return (pd.concat(partes, ignore_index=True).sort_values("pagamento", kind="stable").reset_index(drop=True))
+
+
+def meses_sem_pagamento(informe: pd.DataFrame) -> list[pd.Period]:
+    """Meses entre o primeiro e o último pagamento do extrato sem nenhum
+    pagamento: provavelmente falta o extrato desse período."""
+    d = pd.to_datetime(informe["pagamento"]).dropna() if informe is not None and len(informe) else None
+    if d is None or d.empty:
+        return []
+    com = set(d.dt.to_period("M"))
+    return [m for m in pd.period_range(d.min(), d.max(), freq="M") if m not in com]
+
+
+def ler_proventos_a_receber(abas: dict[str, pd.DataFrame]) -> pd.DataFrame | None:
+    """Extrato de proventos a receber da B3 (Extratos → Proventos → A receber)
+    -> DataFrame (ticker, categoria, evento, pagamento, quantidade, valor),
+    uma linha por linha do arquivo; ``valor`` é o líquido (no JCP, já sem o
+    IR). Só produtos da bolsa. None se o arquivo não for esse extrato."""
+    for nome, aba in abas.items():
+        if aba is None or aba.empty:
+            continue
+        colunas = {_sem_acento(c): c for c in aba.columns}
+        c_prev = next((colunas[k] for k in colunas if k.startswith("previsao")), None)
+        if c_prev is None and "receber" not in _sem_acento(nome):
+            continue
+        c_prod = next((colunas[k] for k in colunas if k.startswith("produto")), None)
+        c_tipo = next((colunas[k] for k in colunas if "tipo" in k and "evento" in k), None)
+        c_valor = next((colunas[k] for k in colunas if "valor liquido" in k), None)
+        c_qtd = next((colunas[k] for k in colunas if k.startswith("quantidade")), None)
+        if not (c_prod and c_tipo and c_valor and c_prev):
+            continue
+        linhas = []
+        for _, r in aba.iterrows():
+            produto, evento, valor = r[c_prod], r[c_tipo], _numero(r[c_valor])
+            if pd.isna(produto) or pd.isna(evento) or valor is None:
+                continue
+            codigo = str(produto).strip().upper().split(" ")[0]
+            if not _CODIGO_BOLSA.fullmatch(codigo):
+                continue
+            ticker, _ = ticker_base(produto)
+            linhas.append({"ticker": ticker, "categoria": _CATEGORIAS.get(_sem_acento(evento), "outro"),
+                           "evento": str(evento).strip(),
+                           "pagamento": pd.to_datetime(r[c_prev], dayfirst=True, errors="coerce"),
+                           "quantidade": _numero(r[c_qtd]) if c_qtd else None, "valor": valor})
+        return pd.DataFrame(linhas, columns=["ticker", "categoria", "evento", "pagamento", "quantidade", "valor"])
+    return None
+
+
+def resumo_a_receber(a_receber: pd.DataFrame) -> pd.DataFrame:
+    """Soma as linhas iguais (mesmo ativo, tipo e data de pagamento) do
+    extrato de proventos a receber; ordenado pela data."""
+    if a_receber is None or a_receber.empty:
+        return pd.DataFrame(columns=["ticker", "categoria", "evento", "pagamento", "valor"])
+    return (a_receber.groupby(["pagamento", "ticker", "categoria", "evento"], as_index=False, dropna=False)["valor"]
+            .sum().sort_values(["pagamento", "ticker"], kind="stable").reset_index(drop=True)
+            [["ticker", "categoria", "evento", "pagamento", "valor"]])
 
 
 def periodo_do_informe(informe: pd.DataFrame) -> tuple[int, pd.Timestamp, pd.Timestamp] | None:
