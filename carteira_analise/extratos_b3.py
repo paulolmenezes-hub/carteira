@@ -165,6 +165,60 @@ def _negociacoes(df: pd.DataFrame) -> tuple[list[dict], list[str]]:
 _EVENTOS_MANUAIS = ("incorporacao", "cisao", "restituicao de capital em acoes")
 
 
+def liquidacoes_da_movimentacao(df: pd.DataFrame) -> list[dict]:
+    """Linhas "Transferência - Liquidação" da movimentação: a liquidação (D+2)
+    de cada negócio, e também a entrega de ofertas e IPOs (sem preço).
+    [{ticker, data, entrada (bool), quantidade, preco}]."""
+    c_es, c_data, c_mov = _col(df, "entrada/saida"), _col(df, "data"), _col(df, "movimentacao")
+    c_prod, c_q, c_p = _col(df, "produto"), _col(df, "quantidade"), _col(df, "preco unitario")
+    saida = []
+    for _, r in df.iterrows():
+        if _sem_acento(r[c_mov]) != "transferencia - liquidacao":
+            continue
+        t, _ = codigo_do_ativo(r[c_prod])
+        d, q = _data(r[c_data]), _num(r[c_q])
+        if t is None or d is None or not q:
+            continue
+        saida.append({"ticker": t, "data": d, "entrada": _sem_acento(r[c_es]) == "credito", "quantidade": q,
+                      "preco": _num(r[c_p]) if c_p else None})
+    return saida
+
+
+def lacunas_da_negociacao(negocios: list[dict], liquidacoes: list[dict], folga_dias: int = 7) -> list[dict]:
+    """Períodos em que a movimentação mostra liquidações de negócios (com
+    preço) mas o extrato de negociação enviado não tem negócio nenhum nos
+    dias anteriores: em geral, um período que não foi baixado.
+    [{inicio, fim, liquidacoes, exemplos}]."""
+    if not negocios:
+        return []
+    datas_neg = sorted({o["data"] for o in negocios})
+    ini_neg, fim_neg = datas_neg[0], datas_neg[-1]
+    sem = []
+    for l in liquidacoes:
+        if l["preco"] is None or not (ini_neg <= l["data"] <= fim_neg + pd.Timedelta(days=folga_dias)):
+            continue
+        tem = any(l["data"] - pd.Timedelta(days=folga_dias) <= d <= l["data"] for d in datas_neg)
+        if not tem:
+            sem.append(l)
+    lacunas = []
+    for l in sorted(sem, key=lambda x: x["data"]):
+        if lacunas and (l["data"] - lacunas[-1]["fim"]).days <= 45:
+            lacunas[-1]["fim"] = l["data"]
+            lacunas[-1]["itens"].append(l)
+        else:
+            lacunas.append({"inicio": l["data"], "fim": l["data"], "itens": [l]})
+    saida = []
+    for g in lacunas:
+        antes = [d for d in datas_neg if d < g["inicio"]]
+        depois = [d for d in datas_neg if d > g["fim"]]
+        exemplos = ", ".join(f"{'compra' if l['entrada'] else 'venda'} de {_fmt(l['quantidade'])} {l['ticker']} "
+                             f"(liquidada {l['data']:%d/%m/%Y})" for l in g["itens"][:4])
+        saida.append({"inicio": (antes[-1] + pd.Timedelta(days=1)) if antes else g["inicio"] - pd.Timedelta(days=7),
+                      "fim": (depois[0] - pd.Timedelta(days=1)) if depois else g["fim"],
+                      "liquidacoes": len(g["itens"]), "exemplos": exemplos})
+    return saida
+
+
 def _movimentacoes(df: pd.DataFrame) -> tuple[list[dict], list[str]]:
     """Eventos da movimentação. Grupamento sai com a quantidade NOVA em
     ``quantidade_nova`` (a diferença depende da posição; ver ``_resolver_grupamentos``)."""
@@ -295,9 +349,12 @@ def operacoes_dos_extratos(arquivos: list[dict[str, pd.DataFrame]],
                     classes[t] = c
     ops, avisos = [], []
     periodo = None
+    liquidacoes: list[dict] = []
+    negocios: list[dict] = []
     if neg:
         n = _juntar_sem_repetir(neg)
         o, a = _negociacoes(n)
+        negocios = o
         ops += o
         avisos += a
         if o:
@@ -308,6 +365,7 @@ def operacoes_dos_extratos(arquivos: list[dict[str, pd.DataFrame]],
         o, a = _movimentacoes(m)
         ops += o
         avisos += a
+        liquidacoes = liquidacoes_da_movimentacao(m)
     por_ticker: dict[str, list[dict]] = {}
     for o in _ops_planilha(planilha):
         por_ticker.setdefault(o["ticker"], []).append(o)
@@ -320,7 +378,8 @@ def operacoes_dos_extratos(arquivos: list[dict[str, pd.DataFrame]],
     if len(df):
         df = df.sort_values(["data", "ticker"]).reset_index(drop=True)
     return {"ops": df, "avisos": avisos, "periodo": periodo, "tem_negociacao": bool(neg),
-            "tem_movimentacao": bool(mov), "desconhecidos": desconhecidos, "classes": classes}
+            "tem_movimentacao": bool(mov), "desconhecidos": desconhecidos, "classes": classes,
+            "liquidacoes": liquidacoes, "lacunas": lacunas_da_negociacao(negocios, liquidacoes)}
 
 
 # ---------------------------------------------------------------------------
@@ -599,10 +658,20 @@ def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
             continue
         if falta > 1e-6:
             primeira = min(o["data"] for o in lista)
-            novas.append({"ticker": t, "tipo": "compra", "quantidade": round(falta, 6), "preco": None,
-                          "data": primeira - pd.Timedelta(days=1), "origem": "posição anterior ao extrato da B3",
-                          "atencao": "posição que você já tinha antes do extrato: preencha a data de compra e o "
-                                     "preço médio (corretora ou declaração de IR)"})
+            oferta = [l for l in extratos.get("liquidacoes", []) if l["ticker"] == t and l["entrada"]
+                      and l["preco"] is None and l["data"] <= primeira + pd.Timedelta(days=5)]
+            if oferta:  # entregue sem preço pela B3: oferta pública, IPO ou recibo de oferta
+                o = max(oferta, key=lambda l: l["data"])
+                novas.append({"ticker": t, "tipo": "compra", "quantidade": round(falta, 6), "preco": None,
+                              "data": o["data"], "origem": f"oferta, IPO ou cisão (entregue pela B3 em "
+                                                           f"{o['data']:%d/%m/%Y})",
+                              "atencao": "oferta/IPO/cisão: preencha o preço pago ou o custo transferido "
+                                         "(nota da oferta, aviso da empresa ou informe da corretora)"})
+            else:
+                novas.append({"ticker": t, "tipo": "compra", "quantidade": round(falta, 6), "preco": None,
+                              "data": primeira - pd.Timedelta(days=1), "origem": "posição anterior ao extrato da B3",
+                              "atencao": "posição que você já tinha antes do extrato: preencha a data de compra e "
+                                         "o preço médio (corretora ou declaração de IR)"})
         novas += lista
     for n in novas:
         n["tipo_ativo"] = tipos.get(n["ticker"])
@@ -636,7 +705,7 @@ def juntar_com_planilha(df_operacoes: pd.DataFrame | None, extratos: dict,
     avisos = [a for a in extratos.get("avisos", []) if a.split(":")[0] in na_carteira]
     return {"operacoes": juntas, "adicionadas": adicionadas, "diferencas": diferencas, "so_planilha": so_planilha,
             "trocas": trocas, "casadas": casadas, "antes_da_planilha": antes, "encerrados_fora": sorted(encerrados),
-            "avisos": avisos, "precos_sugeridos": precos_b3["sugeridos"], "b3_falhou": precos_b3["b3_falhou"],
+            "avisos": avisos, "lacunas": extratos.get("lacunas", []), "precos_sugeridos": precos_b3["sugeridos"], "b3_falhou": precos_b3["b3_falhou"],
             "b3_erro": precos_b3["erro"]}
 
 
