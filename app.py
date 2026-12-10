@@ -838,7 +838,8 @@ with tab_carteira:
     CAMINHO_MODELO = Path(__file__).resolve().parent / "modelos" / "modelo_carteira.xlsx"
 
     st.markdown("**Como carregar a sua carteira:** baixe o modelo, preencha com os seus ativos e envie o "
-                "arquivo abaixo. A planilha fica só nesta sessão do navegador; não é gravada no servidor.")
+                "arquivo abaixo — ou envie os extratos da B3 (mais abaixo) e o painel monta a planilha para você. "
+                "Os arquivos ficam só nesta sessão do navegador; nada é gravado no servidor.")
     if CAMINHO_MODELO.exists():
         st.download_button("⬇️ Baixar o modelo (Excel)", CAMINHO_MODELO.read_bytes(), file_name="modelo_carteira.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -914,6 +915,28 @@ with tab_carteira:
                     st.session_state.pop(chave, None)
                 st.rerun()
 
+    with st.expander("Como usar os arquivos da B3", expanded=False):
+        st.markdown(
+            "Baixe na **Área do Investidor da B3**, em **Excel**, os extratos de **Negociação** e de "
+            "**Movimentação** (Extratos → Negociação e Extratos → Movimentação). Os arquivos ficam só nesta "
+            "sessão do navegador.\n\n"
+            "**Começando do zero (sem planilha):** baixe os dois extratos de todos os anos (um arquivo por ano) e "
+            "envie todos aqui. O painel monta a carteira; baixe a **planilha montada**, complete as linhas amarelas "
+            "e use-a daqui em diante.\n\n"
+            "**Todo mês (com a sua planilha):** baixe Negociação e Movimentação **do mês que passou** e envie junto "
+            "com a planilha. O painel acrescenta só o que faltar e mostra as diferenças; baixe a planilha montada e "
+            "passe a usar essa.\n\n"
+            "**O que o quadro mostra:**\n"
+            "- **já na planilha:** está certo;\n"
+            "- **vieram da B3:** foram acrescentadas;\n"
+            "- **diferença:** vale a sua planilha, mas confira;\n"
+            "- **para completar** (amarelo na planilha montada): preço de subscrição, oferta ou bonificação, que a "
+            "B3 não informa;\n"
+            "- **negócios fora do extrato** (vermelho): lance pela nota de corretagem.\n\n"
+            "Compras em **oferta pública, IPO e incorporação** não passam pelo pregão: aparecem nos avisos como "
+            "\"sem par\" e estão certas na sua planilha.\n\n"
+            "**Todo janeiro:** confira o ano fechado com o **Consolidado Anual** da B3 na aba "
+            "🧾 Proventos, vendas e IR → Conferir com a B3 (posição em 31/12 e proventos).")
     arquivos_b3 = st.file_uploader(
         "Arquivos da B3 (opcional) — extratos de negociação e de movimentação; pode enviar vários de uma vez",
         key="carteira_b3", accept_multiple_files=True,
@@ -972,7 +995,10 @@ with tab_carteira:
         tipos_planilha, avisos_tipos_planilha = tipos_da_planilha(df_resumo, df_operacoes)
 
     if arquivos_b3:
-        chave_b3 = (assinatura_b3, hash(bytes_planilha), st.session_state.get("b3_incluir_encerrados", False))
+        # a versão do módulo entra na chave: depois de uma atualização do painel, o resultado é refeito
+        import carteira_analise.extratos_b3 as _mod_extratos
+        chave_b3 = (assinatura_b3, hash(bytes_planilha), st.session_state.get("b3_incluir_encerrados", False),
+                    Path(_mod_extratos.__file__).stat().st_mtime)
         if st.session_state.get("juncao_b3_chave") == chave_b3:
             juncao_b3 = st.session_state.get("juncao_b3")
         else:
@@ -2058,7 +2084,7 @@ def _renderizar_cenarios(cenarios) -> None:
 # =============================================================================
 with tab_carteira:
     if bytes_planilha is None:
-        st.info("Envie um arquivo Excel acima para começar a análise.")
+        st.info("Envie a sua planilha ou os extratos da B3 acima para começar a análise.")
     else:
         st.subheader("Confirme o tipo de cada ativo")
         sem_tipo = [t for t in tickers_encontrados if t not in tipos_planilha]
@@ -3119,6 +3145,10 @@ def _renderizar_conferencia_b3(dados: dict) -> None:
             "2. Abra o caminho da tabela, escolha o ano ou o período e baixe em **Excel**.\n"
             "3. **Não renomeie** os arquivos: o painel lê o ano no nome do consolidado.\n"
             "4. Envie todos aqui de uma vez. Com mais de um arquivo do mesmo ano, vale o consolidado.\n\n"
+            "**Rotina:** **todo janeiro**, o Consolidado Anual do ano que terminou (posição em 31/12 e proventos). "
+            "**Durante o ano**, se quiser conferir os proventos, o extrato de Proventos recebidos de 1º de janeiro "
+            "até hoje. Para manter a **planilha de operações** em dia (Negociação e Movimentação de cada mês), use o "
+            "campo \"Arquivos da B3\" na aba 📂 Carteira.\n\n"
             "A B3 recebe os dados das corretoras com alguns dias de atraso: negócios e proventos muito recentes podem "
             "ainda não aparecer no extrato. O painel compara só o que está na planilha e nos arquivos; o documento "
             "oficial para a declaração continua sendo o informe de rendimentos da corretora.")
