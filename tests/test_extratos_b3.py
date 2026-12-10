@@ -179,3 +179,22 @@ def test_preco_de_subscricao_sugerido_pela_b3():
     j2 = juntar_com_planilha(None, operacoes_dos_extratos([neg, mov]), hoje=pd.Timestamp("2026-12-01"),
                              buscar_subscricoes=fora)
     assert j2["b3_falhou"] and j2["precos_sugeridos"] == 0
+
+
+def test_lacuna_no_extrato_de_negociacao_e_data_da_oferta():
+    neg = _neg([["10/11/2020", "Compra", V, "-", "X", "ABCD3", 100, 10.0, 1000.0],
+                ["05/03/2021", "Venda", V, "-", "X", "ABCD3", 50, 12.0, 600.0]])
+    mov = _mov([["Credito", "12/11/2020", "Transferência - Liquidação", "ABCD3 - ABCD", "X", 100, 10.0, 1000.0],
+                ["Debito", "11/12/2020", "Transferência - Liquidação", "WXYZ4 - WXYZ", "X", 30, 20.0, 600.0],
+                ["Credito", "11/12/2020", "Transferência - Liquidação", "NOVO3 - IPO", "X", 350, "-", "-"],
+                ["Debito", "09/03/2021", "Transferência - Liquidação", "ABCD3 - ABCD", "X", 50, 12.0, 600.0]])
+    neg2 = _neg([["05/03/2021", "Venda", V, "-", "X", "NOVO3", 350, 70.0, 24500.0]])
+    ex = operacoes_dos_extratos([neg, neg2, mov])
+    assert len(ex["lacunas"]) == 1
+    lac = ex["lacunas"][0]
+    assert lac["inicio"] == pd.Timestamp("2020-11-11") and lac["fim"] == pd.Timestamp("2021-03-04")
+    assert "WXYZ4" in lac["exemplos"]
+    j = juntar_com_planilha(None, ex, hoje=pd.Timestamp("2021-12-01"))
+    novo = j["adicionadas"][j["adicionadas"].ticker == "NOVO3"].iloc[0]
+    assert novo.data == pd.Timestamp("2020-12-11") and "oferta" in novo.origem and pd.isna(novo.preco)
+    assert j["lacunas"] == ex["lacunas"]
