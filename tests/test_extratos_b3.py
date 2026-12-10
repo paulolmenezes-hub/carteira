@@ -197,4 +197,21 @@ def test_lacuna_no_extrato_de_negociacao_e_data_da_oferta():
     j = juntar_com_planilha(None, ex, hoje=pd.Timestamp("2021-12-01"))
     novo = j["adicionadas"][j["adicionadas"].ticker == "NOVO3"].iloc[0]
     assert novo.data == pd.Timestamp("2020-12-11") and "oferta" in novo.origem and pd.isna(novo.preco)
-    assert j["lacunas"] == ex["lacunas"]
+    assert j["lacunas"] == []  # WXYZ4 não é acompanhado (nenhuma operação dele no extrato)
+    neg3 = _neg([["09/11/2020", "Compra", V, "-", "X", "WXYZ4", 30, 20.0, 600.0]])
+    j3 = juntar_com_planilha(None, operacoes_dos_extratos([neg, neg2, neg3, mov]), hoje=pd.Timestamp("2021-12-01"))
+    assert len(j3["lacunas"]) == 1 and "WXYZ4" in j3["lacunas"][0]["exemplos"]
+    pl = _planilha([["ABCD3.SA", "Compra", 100, 10.0, "2020-11-12", "Ação"]])
+    j2 = juntar_com_planilha(pl, ex, hoje=pd.Timestamp("2026-12-01"))  # WXYZ4 e NOVO3 encerrados há muito: fora
+    assert j2["lacunas"] == []
+
+
+def test_codigo_com_numero_no_meio_e_etf_de_renda_fixa():
+    from carteira_analise.planilha import normalizar_ticker
+    assert codigo_do_ativo("B3SA3") == ("B3SA3", "ativo") and codigo_do_ativo("B3SA3F")[0] == "B3SA3"
+    assert normalizar_ticker("B3SA3")[0] == "B3SA3.SA"
+    neg = _neg([["26/10/2026", "Compra", V, "-", "X", "B3SA3", 500, 15.0, 7500.0],
+                ["10/09/2026", "Compra", "Renda Fixa", "-", "X", "POSB11", 29, 106.51, 3088.79],
+                ["10/09/2026", "Compra", "Renda Fixa", "-", "X", "CDB BANCO X", 1, 1000.0, 1000.0]])
+    ops = operacoes_dos_extratos([neg])["ops"]
+    assert sorted(ops.ticker) == ["B3SA3", "POSB11"]
