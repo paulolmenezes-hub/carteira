@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from carteira_analise.informe_b3 import (ano_do_nome, conciliar, ler_proventos_informe, resumo_conciliacao,
                                          ticker_base)
@@ -114,3 +115,67 @@ def test_posicao_consolidado_e_conferencia_31_12():
     assert c.loc["HGCR11", "situacao"] == "ok"  # recibo somado ao fundo
     assert c.loc["FORA11", "situacao"] == "fora" and "começa" in c.loc["FORA11", "dica"]
     assert "QQQ" not in c.index
+
+
+# --- extratos de proventos a receber e junção de extratos de recebidos ---
+
+from carteira_analise.informe_b3 import (juntar_extratos_recebidos, ler_proventos_a_receber, meses_sem_pagamento,
+                                         resumo_a_receber)
+
+
+def _aba_a_receber():
+    return pd.DataFrame({
+        "Produto": ["KNIP11 - KINEA FII", "CMIG4 - CEMIG", "CMIG4 - CEMIG", "CMIG4 - CEMIG", "CRI - TRUE SEC", None],
+        "Tipo": ["Fundo", "PN", "PN", "PN", "-", None],
+        "Tipo de Evento": ["RENDIMENTO", "JUROS SOBRE CAPITAL PRÓPRIO", "JUROS SOBRE CAPITAL PRÓPRIO", "DIVIDENDO",
+                           "PAGAMENTO DE JUROS", None],
+        "Previsão de pagamento": ["11/12/2026", "30/12/2026", "30/12/2026", "30/12/2026", "24/12/2026", None],
+        "Instituição": ["X"] * 5 + [None],
+        "Quantidade": [38, 1000, 1000, 1000, 41, None],
+        "Preço unitário": [1, 0.1, 0.1, 0.12, 2, "Total líquido"],
+        "Valor líquido": [38.0, 100.64, 89.84, 118.17, 98.0, 444.65],
+    })
+
+
+def test_a_receber_le_o_extrato_e_soma_linhas_iguais():
+    abas = {"Proventos a Receber": _aba_a_receber()}
+    ar = ler_proventos_a_receber(abas)
+    assert list(ar["ticker"]) == ["KNIP11", "CMIG4", "CMIG4", "CMIG4"]  # CRI e linha de total fora
+    assert ar.loc[0, "pagamento"] == pd.Timestamp("2026-12-11")
+    r = resumo_a_receber(ar)
+    jcp = r[(r["ticker"] == "CMIG4") & (r["categoria"] == "jcp")]
+    assert len(jcp) == 1 and jcp["valor"].iloc[0] == pytest.approx(190.48)
+    assert len(r) == 3
+    # não é lido como extrato de proventos recebidos (nem como consolidado)
+    assert ler_proventos_informe(abas) is None
+
+
+def test_a_receber_none_para_outros_arquivos():
+    abas = {"Proventos Recebidos": pd.DataFrame({"Produto": ["KNIP11 - X"], "Pagamento": ["13/11/2026"],
+                                                 "Tipo de Evento": ["Rendimento"], "Valor líquido": [26.98]})}
+    assert ler_proventos_a_receber(abas) is None
+    assert ler_proventos_informe(abas) is not None
+
+
+def _extrato(linhas):
+    return ler_proventos_informe({"Proventos Recebidos": pd.DataFrame(
+        linhas, columns=["Produto", "Pagamento", "Tipo de Evento", "Valor líquido"])})
+
+
+def test_juntar_extratos_sem_repetir():
+    ano = _extrato([["KNIP11 - X", "13/01/2026", "Rendimento", 30.0],
+                    ["HGLG11 - Y", "16/11/2026", "Rendimento", 99.45],
+                    ["HGLG11 - Y", "16/11/2026", "Rendimento", 99.45]])  # duas linhas iguais no mesmo arquivo
+    mes = _extrato([["HGLG11 - Y", "16/11/2026", "Rendimento", 99.45],
+                    ["HGLG11 - Y", "16/11/2026", "Rendimento", 99.45],
+                    ["BBDC3 - Z", "01/12/2026", "Juros Sobre Capital Próprio", 7.12]])
+    j = juntar_extratos_recebidos([ano, mes])
+    assert len(j) == 4
+    assert j["valor"].sum() == pytest.approx(30 + 2 * 99.45 + 7.12)
+    assert j["pagamento"].is_monotonic_increasing
+
+
+def test_meses_sem_pagamento():
+    j = _extrato([["KNIP11 - X", "13/01/2026", "Rendimento", 30.0],
+                  ["KNIP11 - X", "13/04/2026", "Rendimento", 30.0]])
+    assert [str(m) for m in meses_sem_pagamento(j)] == ["2026-02", "2026-03"]
