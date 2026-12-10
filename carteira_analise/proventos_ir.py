@@ -3,7 +3,7 @@
 Para cada provento registrado no Fundamentus (tipo e data de pagamento),
 calcula o que a planilha recebeu: quantidade na data-com (escala da época,
 como o valor por ação do Fundamentus) x valor por ação. Separa dividendos
-(isentos) e JCP (IR retido na fonte: 15% até 2025, 17,5% desde 2026; declara-se o
+(isentos) e JCP (IR retido na fonte: 15% se anunciado até 2025, 17,5% desde 2026; declara-se o
 líquido) e agrupa
 pelo ANO DO PAGAMENTO, que é o que vale na declaração. Serve para conferir e
 organizar: o documento oficial é o informe de rendimentos da corretora ou
@@ -13,14 +13,16 @@ from __future__ import annotations
 
 import pandas as pd
 
-ALIQUOTA_JCP = 0.15         # pagamentos até 31/12/2025
-ALIQUOTA_JCP_2026 = 0.175   # pagos ou creditados desde 01/01/2026 (Lei Complementar 224/2025)
+ALIQUOTA_JCP = 0.15         # JCP creditado até 31/12/2025
+ALIQUOTA_JCP_2026 = 0.175   # creditado desde 01/01/2026 (Lei Complementar 224/2025)
 
 
 def aliquota_jcp(pagamento, data_com=None) -> float:
-    """IR retido no JCP pela data do pagamento (ou crédito); sem data de
-    pagamento, pela data-com."""
-    data = pagamento if pagamento is not None and not pd.isna(pagamento) else data_com
+    """IR retido no JCP pela data em que foi creditado (anunciado), que a
+    data-com acompanha: JCP anunciado em 2025 e pago em 2026 teve 15% retido
+    (é o que mostram os extratos da B3). Sem data-com, pela data do
+    pagamento."""
+    data = data_com if data_com is not None and not pd.isna(data_com) else pagamento
     if data is None or pd.isna(data):
         return ALIQUOTA_JCP_2026
     return ALIQUOTA_JCP_2026 if pd.Timestamp(data).year >= 2026 else ALIQUOTA_JCP

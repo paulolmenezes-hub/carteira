@@ -199,11 +199,14 @@ def _bate(painel: float, b3: float) -> bool:
 
 
 def conciliar(informe: pd.DataFrame, tabela_painel: pd.DataFrame, tickers_planilha: set[str],
-              fiis: set[str]) -> pd.DataFrame:
+              fiis: set[str], sem_dados: set[str] | None = None, sem_data: set[str] | None = None) -> pd.DataFrame:
     """Uma linha por ativo e categoria (dividendos, JCP líquido, rendimentos,
     amortização) com o valor do informe, o do painel, a diferença e o
     diagnóstico. ``tabela_painel``: ``resumo_por_ano`` (tickers com ou sem
-    .SA); ``tickers_planilha`` e ``fiis``: códigos sem .SA."""
+    .SA); ``tickers_planilha`` e ``fiis``: códigos sem .SA. ``sem_dados``:
+    ativos sem resposta do Fundamentus; ``sem_data``: ativos com provento sem
+    data de pagamento no Fundamentus (o que faltar no painel vem daí)."""
+    sem_dados, sem_data = sem_dados or set(), sem_data or set()
     painel = {}
     if tabela_painel is not None and len(tabela_painel):
         for _, r in tabela_painel.iterrows():
@@ -238,6 +241,11 @@ def conciliar(informe: pd.DataFrame, tabela_painel: pd.DataFrame, tickers_planil
                 diag, sit = "não aparece no informe: outra corretora ou conta?", "diferente"
             elif _bate(v_p, v_b3):
                 diag, sit = "bate", "ok"
+            elif v_p < v_b3 and t in sem_dados:
+                diag, sit = "o Fundamentus não respondeu para este ativo: vale o valor da B3", "diferente"
+            elif v_p < v_b3 and t in sem_data:
+                diag, sit = ("o Fundamentus não tem a data de pagamento de provento deste ativo: vale o valor da B3",
+                             "diferente")
             elif v_p < v_b3:
                 diag, sit = "faltou no painel: compras antigas não lançadas ou quantidade na data-com", "diferente"
             else:
