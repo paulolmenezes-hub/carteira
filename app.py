@@ -705,6 +705,12 @@ tab_carteira, tab_visao, tab_dashboard, tab_ativo, tab_metas, tab_ir, tab_guia =
 ])
 
 
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def _subscricoes_b3_cache(emissor: str, fundo: bool) -> list[dict]:
+    from carteira_analise.fontes.b3_eventos import buscar_subscricoes
+    return buscar_subscricoes(emissor, fundo)  # erro não fica no cache: a próxima tentativa consulta de novo
+
+
 def _juntar_arquivos_b3(arquivos, df_operacoes, df_resumo, origem_planilha=None) -> dict | None:
     """Lê os arquivos da B3 enviados na aba Carteira e junta com a planilha
     (``extratos_b3``). None se nenhum for extrato de negociação ou de
@@ -734,7 +740,7 @@ def _juntar_arquivos_b3(arquivos, df_operacoes, df_resumo, origem_planilha=None)
             origem=origem_planilha.reindex(df_operacoes.index).fillna("planilha").astype(str))
     j = juntar_com_planilha(df_operacoes, ex, incluir_encerrados=st.session_state.get("b3_incluir_encerrados", False),
                             hoje=pd.Timestamp(datetime.now(ZoneInfo("America/Sao_Paulo")).date()),
-                            inicio_resumo=inicio_resumo)
+                            inicio_resumo=inicio_resumo, buscar_subscricoes=_subscricoes_b3_cache)
     analise, n_custo0 = operacoes_para_analise(j["operacoes"])
     j.update(extratos=ex, para_analise=analise[["ticker", "tipo", "quantidade", "preco", "data", "tipo_ativo"]],
              n_custo0=n_custo0, negativas=posicoes_negativas(analise))
@@ -764,6 +770,12 @@ def _renderizar_juncao_b3(j: dict, planilha: bool) -> None:
                       "(preço de subscrição, custo atribuído de bonificação, posição anterior ao extrato)"
                       + (f": até lá, {j['n_custo0']} entram com custo 0 e o preço médio desses ativos fica abaixo "
                          "do real." if j["n_custo0"] else "."))
+    if j.get("precos_sugeridos"):
+        linhas.append(f"{j['precos_sugeridos']} preço(s) de subscrição sugerido(s) pela B3 (eventos publicados "
+                      "por ela): estão na análise e em amarelo na planilha montada, para conferir.")
+    elif j.get("b3_falhou"):
+        linhas.append("<span style='color:#6b7280'>Não foi possível consultar a B3 agora para sugerir os preços de "
+                      "subscrição; ficam para preencher.</span>")
     if j["encerrados_fora"]:
         linhas.append(f"{len(j['encerrados_fora'])} ativo(s) encerrado(s) antes de "
                       f"{datetime.now(ZoneInfo('America/Sao_Paulo')).year - 1}"
