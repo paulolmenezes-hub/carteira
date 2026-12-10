@@ -132,3 +132,50 @@ def test_planilha_montada_volta_para_o_painel():
     assert ler_prejuizos(achar_aba(abas, NOMES_ABA_IR)) == {2023: {"acoes": 100.0, "fii": 5.0}}
     inicial = abas["Operações"][abas["Operações"]["Origem"] == "posição anterior ao extrato da B3"].iloc[0]
     assert pd.isna(inicial["Preço"]) and "preencha" in inicial["O que fazer"]
+
+
+# trechos reais do serviço da B3 (dez/2026)
+_SUB_XPML = {"subscriptions": [
+    {"isinCode": "BRXPMLCTF000", "priceUnit": "110,93000000000", "percentage": "5,64895175262",
+     "lastDatePrior": "17/09/2026", "subscriptionDate": "02/10/2026", "tradingPeriod": "31/12/9999 a 29/09/2026"},
+    {"isinCode": "BRXPMLCTF000", "priceUnit": "108,88000000000", "percentage": "6,31529056800",
+     "lastDatePrior": "22/01/2026", "subscriptionDate": "12/02/2026", "tradingPeriod": "31/12/9999 a 09/02/2026"}]}
+_SUB_ITSA = [{"subscriptions": [
+    {"isinCode": "BRITSAACNOR0", "priceUnit": "6,70000000000", "percentage": "1,37666780000",
+     "lastDatePrior": "17/02/2025", "subscriptionDate": "11/04/2025", "tradingPeriod": "20/02/2025 a 20/03/2025"},
+    {"isinCode": "BRITSAACNPR7", "priceUnit": "6,70000000000", "percentage": "1,37666780000",
+     "lastDatePrior": "17/02/2025", "subscriptionDate": "11/04/2025", "tradingPeriod": "20/02/2025 a 20/03/2025"}]}]
+
+
+def test_preco_de_subscricao_sugerido_pela_b3():
+    from carteira_analise.extratos_b3 import escolher_subscricao
+    from carteira_analise.fontes.b3_eventos import ler_subscricoes
+    xpml, itsa = ler_subscricoes(_SUB_XPML), ler_subscricoes(_SUB_ITSA)
+    assert escolher_subscricao("XPML11", "2026-02-13", xpml)["preco"] == 108.88
+    assert escolher_subscricao("XPML11", "2025-06-01", xpml) is None          # emissão antiga: a B3 não tem
+    assert escolher_subscricao("ITSA4", "2025-03-10", itsa)["isin"] == "BRITSAACNPR7"
+    mov = _mov([["Debito", "13/02/2026", "Direitos de Subscrição - Exercido", "XPML12 - FII", "X", 6, "-", "-"],
+                ["Debito", "10/03/2025", "Direitos de Subscrição - Exercido", "ITSA2 - ITAUSA", "X", 5, "-", "-"],
+                ["Debito", "10/03/2023", "Direitos de Subscrição - Exercido", "ABCB2 - ABC", "X", 14, "-", "-"]])
+    neg = _neg([["10/01/2023", "Compra", V, "-", "X", "XPML11", 100, 100.0, 10000.0],
+                ["10/01/2023", "Compra", V, "-", "X", "ITSA4", 100, 10.0, 1000.0],
+                ["10/01/2023", "Compra", V, "-", "X", "ABCB4", 100, 10.0, 1000.0]])
+    chamadas = []
+
+    def buscar(emissor, fundo):
+        chamadas.append((emissor, fundo))
+        return {("XPML", True): xpml, ("ITSA", False): itsa}.get((emissor, fundo), [])
+
+    j = juntar_com_planilha(None, operacoes_dos_extratos([neg, mov]), tipos_conhecidos={"XPML11": "FII"},
+                            hoje=pd.Timestamp("2026-12-01"), buscar_subscricoes=buscar)
+    sub = j["adicionadas"][j["adicionadas"].origem.str.contains("subscrição")].set_index("ticker")
+    assert sub.loc["XPML11", "preco"] == 108.88 and "sugerido pela B3" in sub.loc["XPML11", "atencao"]
+    assert sub.loc["ITSA4", "preco"] == 6.70
+    assert pd.isna(sub.loc["ABCB4", "preco"]) and "preencha" in sub.loc["ABCB4", "atencao"]
+    assert j["precos_sugeridos"] == 2 and not j["b3_falhou"]
+    # B3 fora do ar: nada quebra, fica para preencher
+    def fora(emissor, fundo):
+        raise OSError("sem rede")
+    j2 = juntar_com_planilha(None, operacoes_dos_extratos([neg, mov]), hoje=pd.Timestamp("2026-12-01"),
+                             buscar_subscricoes=fora)
+    assert j2["b3_falhou"] and j2["precos_sugeridos"] == 0
