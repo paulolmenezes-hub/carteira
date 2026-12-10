@@ -179,3 +179,16 @@ def test_meses_sem_pagamento():
     j = _extrato([["KNIP11 - X", "13/01/2026", "Rendimento", 30.0],
                   ["KNIP11 - X", "13/04/2026", "Rendimento", 30.0]])
     assert [str(m) for m in meses_sem_pagamento(j)] == ["2026-02", "2026-03"]
+
+
+def test_conciliar_explica_falta_do_fundamentus():
+    informe = _extrato([["JURO11 - X", "16/11/2026", "Rendimento", 565.0],
+                        ["CMIG4 - Y", "30/06/2026", "Juros Sobre Capital Próprio", 279.14],
+                        ["ABCB4 - Z", "11/02/2026", "Juros Sobre Capital Próprio", 100.0]])
+    painel = pd.DataFrame([{"ticker": "ABCB4.SA", "dividendos": 0.0, "jcp_liquido": 50.0, "rendimentos": 0.0,
+                            "amortizacao": 0.0}])
+    c = conciliar(informe, painel, {"JURO11", "CMIG4", "ABCB4"}, {"JURO11"}, sem_dados={"JURO11"}, sem_data={"CMIG4"})
+    d = dict(zip(c["ticker"], c["diagnostico"]))
+    assert "não respondeu" in d["JURO11"]
+    assert "data de pagamento" in d["CMIG4"]
+    assert d["ABCB4"].startswith("faltou no painel")
