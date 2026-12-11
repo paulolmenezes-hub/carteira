@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import io
 import re
+import threading
 import urllib.request
 from dataclasses import dataclass
 
@@ -602,6 +603,7 @@ MINIMO_EMPRESAS_SEGMENTO = 5
 MINIMO_EMPRESAS_SETOR = 3  # com 1 ou 2 empresas a "mediana" é o P/L de uma delas (LEVE3: 40,1)
 _cache_html: dict[str, str] = {}
 _ultimo_pedido = 0.0
+_trava_pedidos = threading.Lock()  # a pausa entre pedidos vale também com buscas em paralelo
 
 
 def _baixar_html(url: str, tentativas: int = 4, pausa: float = 1.0, exigir: str | None = None) -> str:
@@ -620,10 +622,11 @@ def _baixar_html(url: str, tentativas: int = 4, pausa: float = 1.0, exigir: str 
     global _ultimo_pedido
     erro = None
     for n in range(tentativas):
-        espera = pausa * (2 ** n) - (time.monotonic() - _ultimo_pedido)  # só o que falta da pausa
-        if espera > 0:
-            time.sleep(espera)
-        _ultimo_pedido = time.monotonic()
+        with _trava_pedidos:
+            espera = pausa * (2 ** n) - (time.monotonic() - _ultimo_pedido)  # só o que falta da pausa
+            if espera > 0:
+                time.sleep(espera)
+            _ultimo_pedido = time.monotonic()
         try:
             req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
             with urllib.request.urlopen(req, timeout=20) as resp:
