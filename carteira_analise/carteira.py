@@ -18,7 +18,6 @@ from .fundamentalistas import (
     classificar_fii,
     precisa_conferir,
     regularidade_dividendos,
-    segmento_generico,
     HistoricoDividendos,
     calcular_historico_dividendos,
     extrair_fundamentalistas_acao,
@@ -32,7 +31,6 @@ from .pontuacao import (
     pontuar_acao_us,
     pontuar_etf,
     pontuar_fii,
-    leitura_combinada,
     leitura_fundamentos,
 )
 from .tecnicos import IndicadoresTecnicos, calcular_indicadores_tecnicos

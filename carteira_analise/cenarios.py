@@ -36,7 +36,6 @@ from .regra_posicao import (
     decidir_posicao,
     estado_a_partir_de_operacoes,
     filtro_fundamentos_compra,
-    formatar_valor,
     quantidade_para_acao,
 )
 
@@ -215,7 +214,6 @@ def compras_fora_da_regra(ops: list[dict], precos: pd.Series | None, data_ref, m
             inicio, q = i + 1, 0.0
     limite_data = pd.Timestamp(data_ref) - pd.Timedelta(days=dias)
     p = _sem_fuso(precos).dropna() if precos is not None else pd.Series(dtype=float)
-    cfg = {**CONFIG_REGRA_PADRAO, **(config or {})}
     encontradas = []
     for k in range(inicio + 1, len(ops)):
         op = ops[k]

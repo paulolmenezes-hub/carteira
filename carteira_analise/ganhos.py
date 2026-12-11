@@ -18,7 +18,7 @@ pacote — quem chama já traz o preço atual e o histórico de dividendos
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 
 import pandas as pd
 

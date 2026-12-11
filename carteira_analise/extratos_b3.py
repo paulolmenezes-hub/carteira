@@ -131,7 +131,7 @@ def _col(df: pd.DataFrame, *nomes) -> str | None:
 
 def _negociacoes(df: pd.DataFrame) -> tuple[list[dict], list[str]]:
     c_data, c_tipo = _col(df, "data do negocio"), _col(df, "tipo de movimentacao")
-    c_merc, c_cod = _col(df, "mercado"), _col(df, "codigo de negociacao")
+    c_cod = _col(df, "codigo de negociacao")
     c_q, c_p, c_v = _col(df, "quantidade"), _col(df, "preco"), _col(df, "valor")
     grupos: dict[tuple, list[float]] = {}
     avisos = []

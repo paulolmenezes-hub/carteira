@@ -316,7 +316,7 @@ def gerar_relatorio(d: dict) -> bytes:
 
         # 5. ativos
         h.append(Paragraph("5. Ativos", est["h2"]))
-        linhas, fundos = [], []
+        linhas = []
         for i, a in enumerate(ativos, start=1):
             fx = a.get("faixa")
             moeda = a.get("moeda", "R$")
