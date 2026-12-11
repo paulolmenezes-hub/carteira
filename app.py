@@ -5,17 +5,17 @@ do Relatório do Projeto Final de Curso): o usuário faz upload da planilha
 e vê o resultado, sem células de código nem ambiente de notebook.
 
 Toda a lógica de cálculo é reaproveitada do pacote ``carteira_analise``
-(motor de indicadores, pontuação, ganhos e planilha), já testado
-(175 testes automatizados) — este arquivo é só a camada de interface.
+(motor de indicadores, pontuação, ganhos e planilha), coberto
+por testes automatizados (pasta tests) — este arquivo é só a camada de interface.
 
 Resultados ficam guardados em ``st.session_state`` (não só dentro do
 `if st.button(...)`) para que rodar UMA análise não apague a outra — todo
 clique reexecuta o script inteiro do zero, e sem essa persistência o
 resultado anterior desapareceria da tela.
 
-Organizado em 4 abas: Carteira (carregar e analisar), Ativo Específico, Dashboard da
-Carteira (cenários comparativos por ativo + extrato por ativo) e Guia de
-Indicadores (glossário).
+Organizado em abas: Carteira (carregar e analisar), Visão geral, Dashboard da
+Carteira (cenários por ativo + extrato), Raio-X do ativo, Metas, Proventos,
+vendas e IR, e Guia de Indicadores (glossário).
 """
 import html
 import io
@@ -157,6 +157,12 @@ def _verificar_senha() -> bool:
             return True
         st.session_state.clear()
 
+    _, meio, _ = st.columns([1, 1.4, 1])  # campos estreitos e centralizados, não na largura toda
+    with meio:
+        return _formulario_de_acesso(usuarios)
+
+
+def _formulario_de_acesso(usuarios: dict) -> bool:
     st.title("🔒 Acesso ao Painel")
     if not usuarios:
         st.error(
@@ -165,9 +171,12 @@ def _verificar_senha() -> bool:
             'por exemplo: [usuarios.paulo] e, na linha seguinte, senha = "sua-senha".'
         )
         return False
-    nome = st.text_input("Usuário")
-    senha = st.text_input("Senha", type="password")
-    if st.button("Entrar"):
+    # formulário: Enter na senha já entra; "autocomplete" deixa o navegador lembrar usuário e senha
+    with st.form("acesso"):
+        nome = st.text_input("Usuário", autocomplete="username")
+        senha = st.text_input("Senha", type="password", autocomplete="current-password")
+        entrar = st.form_submit_button("Entrar", type="primary")
+    if entrar:
         ok, motivo = _acesso_valido(usuarios, nome, senha)
         if ok:
             st.session_state["autenticado"] = True
@@ -707,7 +716,7 @@ tab_carteira, tab_visao, tab_dashboard, tab_ativo, tab_metas, tab_ir, tab_guia =
 ])
 
 
-@st.cache_data(ttl=24 * 3600, show_spinner=False)
+@st.cache_data(ttl=24 * 3600, show_spinner=False, max_entries=200)
 def _subscricoes_b3_cache(emissor: str, fundo: bool) -> list[dict]:
     from carteira_analise.fontes.b3_eventos import buscar_subscricoes
     return buscar_subscricoes(emissor, fundo)  # erro não fica no cache: a próxima tentativa consulta de novo
@@ -1031,7 +1040,7 @@ def _sem_formula(texto: str) -> str:
 CDI_RESERVA_AA = 0.14  # usado só se a API do Banco Central estiver fora do ar
 
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=20)
 def _cdi_bcb_em_cache(inicio: str, fim: str):
     return buscar_cdi_diario(inicio, fim)
 
@@ -1538,7 +1547,7 @@ def _html_card_ativo(ticker: str, tipo: str, preco: float, f12: dict | None, ctx
             f"{''.join(partes)}</div>")
 
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=400)
 def _proventos_fii_em_cache(ticker: str):
     return buscar_proventos_fii(ticker)
 
@@ -1547,7 +1556,7 @@ class _ReferenciaIncompleta(Exception):
     """Resultado parcial (falta o segmento/setor ou a bolsa): não vai para o cache."""
 
 
-@st.cache_data(ttl=24 * 3600, show_spinner=False)
+@st.cache_data(ttl=24 * 3600, show_spinner=False, max_entries=400)
 def _referencias_pl_completas(ticker: str):
     ref = buscar_referencias_pl(ticker)
     if not ref or not ref.get("completa"):
@@ -1565,7 +1574,7 @@ def _referencias_pl_em_cache(ticker: str):
         return e.args[0] if e.args else None
 
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=400)
 def _proventos_acao_em_cache(ticker: str):
     """Proventos de uma ação no Fundamentus: completam as lacunas do Yahoo em tudo
     que usa proventos (yield, renda, preço-teto, extrato) — regra de 17/11/2026."""
@@ -2999,14 +3008,14 @@ def _dados_relatorio(dados, escolhidos, periodo, inicial, r, rent, cdi, ibov, ti
             "proventos_mes": pm_df if pm_df.to_numpy().sum() > 0 else None, "proventos_ativos": prov_ativo,
             "destaques": destaques}
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=400)
 def _proventos_detalhe_em_cache(ticker: str):
     """Tipo (dividendo/JCP) e data de pagamento dos proventos (Fundamentus),
     compartilhado entre usuários por 12h (dado público)."""
     return buscar_proventos_acao_detalhe(ticker)
 
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=400)
 def _proventos_fii_detalhe_em_cache(ticker: str):
     """Tipo (rendimento/amortização) e data de pagamento dos proventos de um
     FII (Fundamentus), compartilhado entre usuários por 12h."""
@@ -3706,7 +3715,7 @@ def _juro_real_tesouro_hoje():
     return float(serie.dropna().iloc[-1]) if serie is not None and len(serie.dropna()) else None
 
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=100)
 def _pares_acao_cache(tipo: str, ident: str):
     t = buscar_tabela_pares(tipo, ident)
     if t is None:
@@ -3721,7 +3730,7 @@ def _pares_acao_em_cache(tipo: str, ident: str):
         return None
 
 
-@st.cache_data(ttl=24 * 3600, show_spinner=False)
+@st.cache_data(ttl=24 * 3600, show_spinner=False, max_entries=400)
 def _grupos_setoriais_cache(ticker: str):
     g = buscar_grupos_setoriais(ticker)
     if not g:
