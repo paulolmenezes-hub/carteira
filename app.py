@@ -1618,15 +1618,31 @@ def _aquecer_proventos_fundamentus(tickers, tipos) -> None:
         list(ex.map(buscar, tarefas))
 
 
-def _aquecer_referencias_pl(tickers) -> None:
-    """P/L do segmento e da bolsa de cada ação em carteira, de antemão (uma
-    busca por vez, com a pausa que o Fundamentus exige). As páginas ficam
-    guardadas na fonte; o card usa o resultado sem nova espera."""
-    for t in tickers:
+def _aquecer_referencias_pl(fila: list, pular: set) -> None:
+    """P/L do segmento e da bolsa de cada ação, de antemão (uma busca por vez,
+    com a pausa que o Fundamentus exige). Começa junto com o Yahoo; as ações
+    que a análise descobrir encerradas entram em ``pular`` e não são buscadas.
+    As páginas ficam guardadas na fonte; o card usa o resultado sem espera."""
+    for t in list(fila):
+        if t in pular:
+            continue
         try:
             buscar_referencias_pl(t)
         except Exception:
             pass
+
+
+def _acoes_em_ordem_provavel(tickers, tipos, df_operacoes) -> list:
+    """Ações da carteira, as provavelmente em carteira primeiro (última
+    operação não é venda); só define a ordem da busca antecipada do P/L."""
+    acoes = [t for t in tickers if tipos.get(t) == "acao"]
+    try:
+        ops = df_operacoes.assign(_t=df_operacoes["ticker"].map(lambda x: normalizar_ticker(x)[0]))
+        ultima = ops.sort_values("data", kind="stable").groupby("_t")["tipo"].last()
+        vendidas = {t for t, tp in ultima.items() if str(tp).lower().startswith("venda")}
+    except Exception:
+        vendidas = set()
+    return [t for t in acoes if t not in vendidas] + [t for t in acoes if t in vendidas]
 
 
 def _contexto_para(ticker: str, resultado, dividendos_yahoo=None):
@@ -2203,6 +2219,12 @@ with tab_carteira:
                 # Proventos do Fundamentus buscados em paralelo, enquanto o Yahoo trabalha (sites diferentes)
                 _busca_proventos = _em_segundo_plano(_aquecer_proventos_fundamentus, tickers_encontrados,
                                                      tipos_confirmados)
+                # P/L do segmento e da bolsa (cards das ações): fila no ritmo que o Fundamentus aceita
+                # (1 pedido por segundo), começando já, junto com o Yahoo
+                _pular_pl = set()
+                _busca_pl = _em_segundo_plano(
+                    _aquecer_referencias_pl,
+                    _acoes_em_ordem_provavel(tickers_encontrados, tipos_confirmados, df_operacoes), _pular_pl)
                 # Busca de uma vez, em paralelo, o que o Yahoo ainda não tem em cache (preços em
                 # lote; dividendos, eventos e dados cadastrais em até 8 buscas simultâneas). A
                 # análise abaixo, ativo por ativo, encontra tudo pronto. Cache compartilhado
@@ -2225,10 +2247,7 @@ with tab_carteira:
                     {l.ticker for l in linhas_ganho if l.situacao == "Encerrada"}
                     - {l.ticker for l in linhas_ganho if l.situacao != "Encerrada"})
                 st.session_state["carteira_encerrados"] = encerrados
-                # P/L do segmento e da bolsa (cards das ações): buscado em segundo plano, no ritmo que o
-                # Fundamentus aceita, enquanto cada ativo é analisado
-                _busca_pl = _em_segundo_plano(_aquecer_referencias_pl, [
-                    t for t in tickers_encontrados if t not in encerrados and tipos_confirmados.get(t) == "acao"])
+                _pular_pl.update(encerrados)  # ações encerradas saem da fila do P/L
                 for ticker in tickers_encontrados:
                     if ticker in encerrados:
                         continue
