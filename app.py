@@ -1591,6 +1591,44 @@ def _base_cvm_recente():
         return pd.DataFrame()
 
 
+def _em_segundo_plano(funcao, *args):
+    """Roda ``funcao(*args)`` numa linha de execução à parte (sem tocar na
+    tela); quem chamou espera com ``.join()`` antes de usar o resultado."""
+    import threading
+    t = threading.Thread(target=funcao, args=args, daemon=True)
+    t.start()
+    return t
+
+
+def _aquecer_proventos_fundamentus(tickers, tipos) -> None:
+    """Busca de antemão, 3 de cada vez, os proventos do Fundamentus de cada
+    ação e FII da B3. Usa as funções da fonte, que guardam só o que deu
+    certo: o que falhar aqui é buscado de novo, um por vez, na análise (o
+    resultado é o mesmo da busca sequencial; só chega antes)."""
+    from concurrent.futures import ThreadPoolExecutor
+    tarefas = [(buscar_proventos_fii if tipos.get(t) == "fii" else buscar_proventos_acao, t)
+               for t in tickers if tipos.get(t) in ("fii", "acao")]
+
+    def buscar(par):
+        try:
+            par[0](par[1])
+        except Exception:
+            pass
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        list(ex.map(buscar, tarefas))
+
+
+def _aquecer_referencias_pl(tickers) -> None:
+    """P/L do segmento e da bolsa de cada ação em carteira, de antemão (uma
+    busca por vez, com a pausa que o Fundamentus exige). As páginas ficam
+    guardadas na fonte; o card usa o resultado sem nova espera."""
+    for t in tickers:
+        try:
+            buscar_referencias_pl(t)
+        except Exception:
+            pass
+
+
 def _contexto_para(ticker: str, resultado, dividendos_yahoo=None):
     """Contexto do card de um ativo. Para FIIs, o preço atrativo usa 10 anos de
     preços e os rendimentos conferidos entre Fundamentus, CVM e Yahoo
@@ -2162,6 +2200,9 @@ with tab_carteira:
                                        if base_cvm is not None and not base_cvm.empty else None)},
                     proventos_da_acao=_proventos_acao_em_cache)
                 _tempos = {"inicio": time.perf_counter()}  # tempo de cada etapa (mostrado abaixo do resultado)
+                # Proventos do Fundamentus buscados em paralelo, enquanto o Yahoo trabalha (sites diferentes)
+                _busca_proventos = _em_segundo_plano(_aquecer_proventos_fundamentus, tickers_encontrados,
+                                                     tipos_confirmados)
                 # Busca de uma vez, em paralelo, o que o Yahoo ainda não tem em cache (preços em
                 # lote; dividendos, eventos e dados cadastrais em até 8 buscas simultâneas). A
                 # análise abaixo, ativo por ativo, encontra tudo pronto. Cache compartilhado
@@ -2171,6 +2212,7 @@ with tab_carteira:
                                         info=True)
                 except Exception:
                     pass
+                _busca_proventos.join(timeout=120)
                 _tempos["Yahoo em lote"] = time.perf_counter()
                 linhas_ganho = processar_carteira_combinada(df_resumo, df_operacoes, fonte_rendimentos,
                                                             periodo_carteira)
@@ -2183,6 +2225,10 @@ with tab_carteira:
                     {l.ticker for l in linhas_ganho if l.situacao == "Encerrada"}
                     - {l.ticker for l in linhas_ganho if l.situacao != "Encerrada"})
                 st.session_state["carteira_encerrados"] = encerrados
+                # P/L do segmento e da bolsa (cards das ações): buscado em segundo plano, no ritmo que o
+                # Fundamentus aceita, enquanto cada ativo é analisado
+                _busca_pl = _em_segundo_plano(_aquecer_referencias_pl, [
+                    t for t in tickers_encontrados if t not in encerrados and tipos_confirmados.get(t) == "acao"])
                 for ticker in tickers_encontrados:
                     if ticker in encerrados:
                         continue
@@ -2198,6 +2244,7 @@ with tab_carteira:
 
                 # Cenários comparativos por ativo (regra de faixas de preço) — mostrados
                 # na aba Dashboard. Falha aqui não pode derrubar o resto da análise.
+                _busca_pl.join(timeout=300)
                 _tempos["análise de cada ativo"] = time.perf_counter()
                 try:
                     fundamentos_por_ticker = {
