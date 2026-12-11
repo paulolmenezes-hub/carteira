@@ -1,5 +1,5 @@
-streamlit>=1.40
-pandas>=2.0
+streamlit==1.67.0  # versão testada: fixa para um Reboot não trazer mudanças do Streamlit
+pandas>=2.0,<3.1
 numpy>=1.24
 yfinance>=0.2.28
 openpyxl>=3.1
