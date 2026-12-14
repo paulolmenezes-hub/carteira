@@ -177,10 +177,11 @@ def _formulario_de_acesso(usuarios: dict) -> bool:
             'por exemplo: [usuarios.paulo] e, na linha seguinte, senha = "sua-senha".'
         )
         return False
-    # formulário: Enter na senha já entra; "autocomplete" deixa o navegador lembrar usuário e senha
+    # formulário: Enter na senha já entra. Sem "autocomplete=username": com ele, o navegador oferecia a
+    # lista de e-mails salvos de outros sites no lugar do usuário digitado antes
     with st.form("acesso"):
-        nome = st.text_input("Usuário", autocomplete="username")
-        senha = st.text_input("Senha", type="password", autocomplete="current-password")
+        nome = st.text_input("Usuário")
+        senha = st.text_input("Senha", type="password")
         entrar = st.form_submit_button("Entrar", type="primary")
     if entrar:
         ok, motivo = _acesso_valido(usuarios, nome, senha)
