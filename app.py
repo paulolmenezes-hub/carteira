@@ -162,8 +162,14 @@ def _verificar_senha() -> bool:
         return _formulario_de_acesso(usuarios)
 
 
+# Versão mostrada no rodapé e na tela de acesso (ao mudar, atualizar também a marca no GitHub)
+VERSAO_PAINEL = "1.0"
+DATA_VERSAO = "dez/2026"
+
+
 def _formulario_de_acesso(usuarios: dict) -> bool:
     st.title("🔒 Acesso ao Painel")
+    st.caption(f"Versão {VERSAO_PAINEL} ({DATA_VERSAO})")
     if not usuarios:
         st.error(
             "Nenhum acesso configurado ainda. Defina os usuários em Settings → Secrets no "
@@ -4959,3 +4965,6 @@ with tab_guia:
 if arquivos_b3 and st.session_state.get("juncao_b3") is not None:
     with area_b3:
         _renderizar_juncao_b3(st.session_state["juncao_b3"], planilha=bool(st.session_state.get("planilha_bytes")))
+
+st.divider()
+st.caption(f"Painel de Análise de Carteira · versão {VERSAO_PAINEL} ({DATA_VERSAO})")
