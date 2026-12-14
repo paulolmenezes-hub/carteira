@@ -215,3 +215,14 @@ def test_codigo_com_numero_no_meio_e_etf_de_renda_fixa():
                 ["10/09/2026", "Compra", "Renda Fixa", "-", "X", "CDB BANCO X", 1, 1000.0, 1000.0]])
     ops = operacoes_dos_extratos([neg])["ops"]
     assert sorted(ops.ticker) == ["B3SA3", "POSB11"]
+
+
+def test_resgate_de_fii_vira_aviso_de_devolucao_de_capital():
+    mov = _mov([["Credito", "31/10/2024", "Transferência - Liquidação", "WXYZ11 - FII WXYZ", "X", 480, 9.0, 4320.0],
+                ["Credito", "19/12/2024", "Resgate", "WXYZ11 - FII WXYZ", "X", 480, 0.561, 269.28],
+                ["Debito", "20/12/2024", "Resgate", "CDB BANCO X", "X", 1, "-", "-"]])
+    ex = operacoes_dos_extratos([mov])
+    avisos = [a for a in ex["avisos"] if "Resgate" in a]
+    assert len(avisos) == 1
+    assert avisos[0].startswith("WXYZ11:") and "269,28" in avisos[0] and "Restituição de capital" in avisos[0]
+    assert not (ex["ops"]["tipo"] == "restituicao").any()  # só aviso: o investidor decide onde lançar
