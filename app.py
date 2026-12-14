@@ -3305,8 +3305,17 @@ def _renderizar_conferencia_b3(dados: dict) -> None:
 _MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 
 
-def _renderizar_vendas_ir(dados: dict) -> None:
-    """Vendas de ações da B3 por mês × o limite de isenção de R$ 20 mil."""
+def _anos_da_planilha(dados: dict) -> list[int]:
+    """Do ano de hoje ao da primeira operação da planilha, do mais recente."""
+    hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    datas = [pd.Timestamp(o["data"]) for ops in (dados.get("ops") or {}).values() for o in ops if o.get("data") is not None]
+    primeiro = min(datas).year if datas else hoje.year
+    return list(range(hoje.year, min(primeiro, hoje.year) - 1, -1))
+
+
+def _renderizar_vendas_ir(dados: dict, ano: int | None = None) -> None:
+    """Vendas de ações da B3 por mês × o limite de isenção de R$ 20 mil, e a
+    apuração mês a mês do ``ano`` escolhido (o ano-base da declaração)."""
     st.markdown("#### Vendas de ações e o limite de R$ 20 mil")
     elegiveis = {t for t, m in dados["meta"].items() if m["mercado"] == "B3" and m["tipo"] == "Ações" and not eh_bdr(t)}
     resumo = resumo_mensal(vendas_de_acoes(dados["ops"], elegiveis))
@@ -3329,7 +3338,7 @@ def _renderizar_vendas_ir(dados: dict) -> None:
         "<div style='font-size:.72em;color:#6b7280'>Conta o total vendido no mês (não o lucro), em todas as "
         "corretoras. Só entram as vendas lançadas na planilha.</div>"))
     # prejuízo a compensar da declaração: da aba IR da planilha, se houver (o usuário pode ajustar aqui)
-    ano = hoje.year
+    ano = int(ano or hoje.year)
     da_planilha = (st.session_state.get("prejuizos_planilha") or {}).get(ano - 1)
     # o valor inicial vem da aba IR; a chave muda junto com ele, assim uma planilha nova sempre recarrega o
     # campo (o Streamlit descarta o estado do campo quando a seção some, e um controle à parte ficava velho)
@@ -3536,10 +3545,8 @@ def _renderizar_proventos_ir(dados: dict) -> None:
     if recebidos is None or recebidos.empty:
         st.info("Nenhum provento encontrado para os ativos da planilha.")
         return
-    anos = sorted({int(a) for a in pd.to_datetime(recebidos["pagamento"]).dropna().dt.year}, reverse=True)
     hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
-    ano = st.selectbox("Ano do pagamento (ano-base da declaração)", anos,
-                       index=anos.index(hoje.year - 1) if hoje.year - 1 in anos else 0, key="ir_ano")
+    ano = st.session_state.get("ir_ano") or (hoje.year - 1)  # escolhido no topo da aba
     tab = resumo_por_ano(recebidos, ano)
     fv = lambda v: formatar_valor(v, "R$") if v else "—"
     nome = lambda t: t.replace(".SA", "")
@@ -4721,8 +4728,13 @@ with tab_ir:
                                                   st.session_state.get("carteira_tipos_confirmados", {}))
                 st.session_state["visao_geral_dados"] = dados_ir
             if dados_ir:
+                anos_ir = _anos_da_planilha(dados_ir)
+                ano_ir = st.selectbox("Ano-base da declaração (vale para a apuração das vendas e para os proventos)",
+                                      anos_ir, index=1 if len(anos_ir) > 1 else 0, key="ir_ano",
+                                      help="Em janeiro, escolha o ano que terminou: é o que vai na declaração. "
+                                           "Para acompanhar o ano em curso, escolha o ano de hoje.")
                 try:
-                    _renderizar_vendas_ir(dados_ir)
+                    _renderizar_vendas_ir(dados_ir, ano_ir)
                 except Exception as e:
                     st.error(f"Não foi possível montar as vendas do mês ({e}).")
                 try:
