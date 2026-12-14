@@ -268,6 +268,11 @@ def _movimentacoes(df: pd.DataFrame) -> tuple[list[dict], list[str]]:
         elif mov == "restituicao de capital" and q and (p or v):
             ops.append({**base, "tipo": "restituicao", "quantidade": q, "preco": p if p else v / q,
                         "origem": "B3 – movimentação (restituição de capital)"})
+        elif mov == "resgate" and es == "credito" and v:
+            # fundo devolve dinheiro aos cotistas (comum na incorporação ou liquidação): devolução de capital
+            avisos.append(f"{t}: Resgate de {_fmt(q)} cotas em {d:%d/%m/%Y} (R$ {_fmt(v)} na B3) — devolução de "
+                          "capital: reduz o custo. Lance como Restituição de capital (valor por cota = total ÷ "
+                          "cotas); se o fundo foi incorporado, no fundo que recebeu o custo")
         elif any(mov.startswith(e) for e in _EVENTOS_MANUAIS):
             avisos.append(f"{t}: {str(r[c_mov]).strip()} em {d:%d/%m/%Y} ({_fmt(q)} na B3) — evento que muda a "
                           "posição ou o custo; lance à mão na planilha, com o aviso da empresa")
